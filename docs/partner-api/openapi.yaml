@@ -628,9 +628,15 @@ components:
           description: |
             Firebase custom token. Pass to `signInWithCustomToken()` on the frontend
             to obtain a Firebase session. Valid for 1 hour.
-        is_new_user:
+        nexus_id:
+          type: string
+          description: |
+            The person's Nexus ID — the same value `partnerUpsertPerson` returns
+            for them. Store it on your user record when you push the person, then
+            match on it here to find who signed in.
+        is_new_account:
           type: boolean
-          description: True if this is the first Nexus login for this person.
+          description: True if this sign-in created the person's Nexus account.
 
     ErrorResponse:
       type: object
