@@ -12,6 +12,10 @@ jobs:
   build_and_preview:
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
+    # The Firebase secrets live on the deployment environments, not on the
+    # repository. Without an environment this job saw none of them and failed
+    # on every PR. Previews go to a preview channel on the staging site.
+    environment: staging
     env:
       VITE_DEMO_MODE: "false"
       VITE_USE_FIREBASE_EMULATORS: "false"
