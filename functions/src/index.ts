@@ -1,3 +1,4 @@
+import { postmarkConfig, submitPostmark } from './postmark';
 import { FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { routeReferral, hash, decide, day } from './trust';
 import { mailbox } from './outreach';
@@ -74,11 +75,6 @@ interface PostmarkInboundPayload {
   Headers?: Array<{ Name?: string; Value?: string }>;
   OriginalRecipient?: string;
   RawEmail?: string;
-}
-
-interface PostmarkSendResponse {
-  MessageID?: string;
-  Message?: string;
 }
 
 type MembershipStatus = 'invited' | 'pending_acceptance' | 'active' | 'suspended' | 'revoked';
@@ -871,10 +867,10 @@ const sendNotice = async (
     const sendResult = await sendPostmarkEmail(notice);
     await docRef.set({
       ...notice,
-      status: sendResult && 'suppressed' in sendResult ? 'suppressed' : 'sent',
-      sent_at: sendResult && 'suppressed' in sendResult ? null : now,
+      status: sendResult.status,
+      sent_at: sendResult.status === 'sent' ? now : null,
       provider: 'postmark',
-      provider_message_id: (sendResult as any)?.MessageID || null,
+      provider_message_id: sendResult.MessageID || null,
     });
   } catch (err: any) {
     await docRef.set({
@@ -1146,14 +1142,6 @@ const findInviteByToken = async (token: string) => {
   // Backward-compatible lookup for older local invites created before token hashing.
   snapshot = await db.collection('invites').where('token', '==', token).limit(1).get();
   return snapshot.empty ? null : snapshot.docs[0];
-};
-
-const getPostmarkConfig = () => {
-  const serverToken = getRequiredEnv('POSTMARK_SERVER_TOKEN');
-  const fromEmail = getRequiredEnv('POSTMARK_FROM_EMAIL');
-  const messageStream = getRequiredEnv('POSTMARK_MESSAGE_STREAM') || 'outbound';
-  const safeModeRedirect = getRequiredEnv('POSTMARK_SAFE_MODE_REDIRECT');
-  return { serverToken, fromEmail, messageStream, safeModeRedirect };
 };
 
 // ---------------------------------------------------------------------------
@@ -1680,7 +1668,7 @@ const renderNoticeContent = (notice: FirebaseFirestore.DocumentData) => {
 };
 
 const sendPostmarkEmail = async (notice: FirebaseFirestore.DocumentData) => {
-  const config = getPostmarkConfig();
+  const config = postmarkConfig();
   if (!config.serverToken || !config.fromEmail) {
     throw new Error('Postmark outbound configuration is incomplete');
   }
@@ -1692,7 +1680,7 @@ const sendPostmarkEmail = async (notice: FirebaseFirestore.DocumentData) => {
     if (!base) throw new Error('FUNCTIONS_BASE_URL is required for email preferences');
     const org = notice.payload?.sending_org_id || notice.payload?.organization_id || 'network';
     const token = await reserveMail(db, notice.to_email, org, notice.type);
-    if (!token) return { suppressed: true, MessageID: null };
+    if (!token) return { status: 'suppressed' as const, MessageID: null };
     const url = base.replace(/\/$/, '') + '/stopOutreach?token=' + token;
     // Render partner-supplied names and messages as text. A sender must
     // not be able to hide or replace the network's report link with HTML.
@@ -1706,38 +1694,10 @@ const sendPostmarkEmail = async (notice: FirebaseFirestore.DocumentData) => {
     const footer = '<p><a href="' + url + '">' + label + '</a></p>';
     content.htmlBody = content.htmlBody.includes('</body>') ? content.htmlBody.replace('</body>', footer + '</body>') : content.htmlBody + footer;
   }
-  const toEmail = config.safeModeRedirect || notice.to_email;
-  const subject = config.safeModeRedirect 
-    ? `[REDIRECTED to ${notice.to_email}] ${content.subject}` 
-    : content.subject;
-
-  const response = await fetch('https://api.postmarkapp.com/email', {
-    method: 'POST',
-    headers: {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      'X-Postmark-Server-Token': config.serverToken,
-    },
-    body: JSON.stringify({
-      From: config.fromEmail,
-      To: toEmail,
-      Subject: subject,
-      TextBody: content.textBody,
-      HtmlBody: content.htmlBody,
-      MessageStream: config.messageStream,
-      Metadata: {
-        notice_id: notice.id,
-        notice_type: notice.type || 'unknown',
-      },
-    }),
+  return submitPostmark(notice.to_email, {
+    Subject: content.subject, TextBody: content.textBody, HtmlBody: content.htmlBody,
+    Metadata: { ...(notice.id ? { notice_id: notice.id } : {}), notice_type: notice.type || 'unknown' },
   });
-
-  const json = await response.json().catch(() => null) as PostmarkSendResponse | null;
-  if (!response.ok) {
-    throw new Error(json?.Message || 'Postmark send failed');
-  }
-
-  return json;
 };
 
 // Shared logic: create a referral from a fully-parsed inbound message.
@@ -1832,7 +1792,7 @@ const createReferralFromInboundMessage = async (args: {
     date: message.received_at || now,
     status: 'pending',
     notes: referralNote,
-    intro_email_sent: true,
+    intro_email_sent: !postmarkConfig().test,
     source: 'bcc_intake',
     // Entrepreneur profile fields from the footer — surfaced in referral views
     support_needs: parseResult.support_needs || [],
@@ -2796,7 +2756,7 @@ export const createInvite = onRequest({ invoker: 'public' }, async (req, res) =>
   });
 
   const inviteUrl = `${getAppBaseUrl()}?invite=${token}`;
-  await sendNotice('access_invite', email, {
+  const delivery = await sendNotice('access_invite', email, {
     sending_org_id: manager.person.get('organization_id') || organizationId || 'network',
     invite_id: inviteRef.id,
     invite_url: inviteUrl,
@@ -2806,7 +2766,7 @@ export const createInvite = onRequest({ invoker: 'public' }, async (req, res) =>
     note,
   });
 
-  res.json({ ok: true, invite_id: inviteRef.id, invite_url: inviteUrl });
+  res.json({ ok: true, invite_id: inviteRef.id, invite_url: inviteUrl, email_status: delivery?.get('status') });
 });
 
 export const listInvites = onRequest({ invoker: 'public' }, async (req, res) => {
@@ -3276,7 +3236,7 @@ export const resendInvite = onRequest({ invoker: 'public' }, async (req, res) =>
   }, { merge: true });
 
   const inviteUrl = `${getAppBaseUrl()}?invite=${nextToken}`;
-  await sendNotice('access_invite', invite.email, {
+  const delivery = await sendNotice('access_invite', invite.email, {
     sending_org_id: manager.person.get('organization_id') || invite.organization_id || 'network',
     invite_id: invite.id,
     invite_url: inviteUrl,
@@ -3287,7 +3247,7 @@ export const resendInvite = onRequest({ invoker: 'public' }, async (req, res) =>
   });
 
   await logAudit('invite_resent', manager.uid, { invite_id: invite.id });
-  res.json({ ok: true, invite_url: inviteUrl });
+  res.json({ ok: true, invite_url: inviteUrl, email_status: delivery?.get('status') });
 });
 
 export const revokeInvite = onRequest({ invoker: 'public' }, async (req, res) => {
@@ -3804,11 +3764,11 @@ export const sendReferralReminder = onRequest({ invoker: 'public' }, async (req,
     payload,
   });
 
-  if (sendResult && 'suppressed' in sendResult) {
+  if (sendResult.status === 'suppressed') {
     res.status(429).json({ error: 'Email withheld by communication preferences or sending limits. Do not resend.' });
     return;
   }
-  await logAudit(mode === 'follow_up' ? 'referral_follow_up_sent' : 'referral_reminder_sent', auth.uid, {
+  await logAudit(sendResult.status === 'validated' ? 'referral_email_validated' : mode === 'follow_up' ? 'referral_follow_up_sent' : 'referral_reminder_sent', auth.uid, {
     referral_id: referralId,
     to_email: recipientEmail,
     receiving_org_id: receivingOrgId,
@@ -3818,6 +3778,7 @@ export const sendReferralReminder = onRequest({ invoker: 'public' }, async (req,
   res.json({
     ok: true,
     to_email: recipientEmail,
+    status: sendResult.status,
     provider_message_id: sendResult?.MessageID || null,
   });
 });
@@ -3950,18 +3911,20 @@ export const sendReferralDecisionEmail = onRequest({ invoker: 'public' }, async 
     });
 
     return {
-      sent: !(sendResult && 'suppressed' in sendResult),
+      sent: sendResult.status === 'sent',
+      status: sendResult.status,
       recipient_kind: recipient.recipient_kind,
       provider_message_id: sendResult?.MessageID || null,
     };
   }));
 
-  await logAudit(decision === 'accepted' ? 'referral_acceptance_email_sent' : 'referral_decline_email_sent', auth.uid, {
+  const validated = results.length > 0 && results.every(row => row.status === 'validated');
+  await logAudit(validated ? 'referral_decision_validated' : decision === 'accepted' ? 'referral_acceptance_email_sent' : 'referral_decline_email_sent', auth.uid, {
     referral_id: referralId,
     results,
   });
 
-  res.json({ ok: true, sent: results.every(row => row.sent) });
+  res.json({ ok: true, validated, sent: results.every(row => row.sent) });
 });
 
 export const pushInteraction = onRequest({ invoker: 'public' }, async (req, res) => {
@@ -4599,25 +4562,25 @@ export const sendQueuedNotices = onRequest({ invoker: 'public' }, async (req, re
     docs = snapshot.docs.filter((doc) => (doc.get('retry_count') || 0) < 5);
   }
 
-  const results: Array<{ notice_id: string; status: 'sent' | 'failed' | 'suppressed'; error?: string }> = [];
+  const results: Array<{ notice_id: string; status: 'sent' | 'failed' | 'suppressed' | 'validated'; error?: string }> = [];
   for (const doc of docs) {
     const notice = doc.data();
     try {
-      if (notice.status === 'suppressed' || notice.status === 'sent') continue;
+      if (['sent', 'suppressed', 'validated'].includes(notice.status)) continue;
       const sendResult = await sendPostmarkEmail(notice);
-      if (sendResult && 'suppressed' in sendResult) {
+      if (sendResult.status === 'suppressed') {
         await doc.ref.update({ status: 'suppressed', last_error: null });
         results.push({ notice_id: doc.id, status: 'suppressed' });
         continue;
       }
       await doc.ref.set({
-        status: 'sent',
-        sent_at: new Date().toISOString(),
+        status: sendResult.status,
+        sent_at: sendResult.status === 'sent' ? new Date().toISOString() : null,
         provider: 'postmark',
-        provider_message_id: (sendResult as PostmarkSendResponse | null)?.MessageID || null,
+        provider_message_id: sendResult.MessageID || null,
         last_error: null,
       }, { merge: true });
-      results.push({ notice_id: doc.id, status: 'sent' });
+      results.push({ notice_id: doc.id, status: sendResult.status });
     } catch (error: any) {
       await doc.ref.set({
         status: 'failed',
@@ -6017,7 +5980,10 @@ export const requestFounderApproval = onDocumentCreated('introduction_requests/{
   if (!snap || snap.get('status') !== 'awaiting_founder') return;
   const token = randomBytes(32).toString('hex');
   const base = getRequiredEnv('FUNCTIONS_BASE_URL');
-  if (!base || !getPostmarkConfig().serverToken) return;
+  if (!base || !postmarkConfig().serverToken) {
+    await snap.ref.update({ notification: 'unconfigured' });
+    return;
+  }
   const claimed = await db.runTransaction(async tx => {
     const current = await tx.get(snap.ref);
     if (current.get('digest') || current.get('status') !== 'awaiting_founder') return false;
@@ -6026,9 +5992,14 @@ export const requestFounderApproval = onDocumentCreated('introduction_requests/{
   });
   if (!claimed) return;
   const url = base.replace(/\/$/, '') + '/reviewIntroduction?id=' + snap.id + '&token=' + token;
-  const result = await sendPostmarkEmail({ type: 'introduction_request', to_email: snap.get('email'),
-    payload: { url, sending_org_id: snap.get('row.referring_org_id') || 'network' } });
-  await snap.ref.update({ notification: result && 'suppressed' in result && result.suppressed ? 'suppressed' : 'sent' });
+  try {
+    const result = await sendPostmarkEmail({ type: 'introduction_request', to_email: snap.get('email'),
+      payload: { url, sending_org_id: snap.get('row.referring_org_id') || 'network' } });
+    await snap.ref.update({ notification: result.status });
+  } catch (error) {
+    await snap.ref.update({ notification: 'failed' });
+    throw error;
+  }
 });
 
 export const reviewIntroduction = onRequest({ invoker: 'public' }, async (req, res) => {

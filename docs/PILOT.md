@@ -49,13 +49,15 @@ Staff at partners that have not integrated yet can still use the app directly
 
 ## Testing without emailing real people
 
-On a staging or sandbox project, set `POSTMARK_SAFE_MODE_REDIRECT` in the
-functions config to a shared test inbox. Every message the network sends —
-invites, referral notices, consent notices — goes there instead of to the
-address on the record, with the intended recipient in the subject line. With
-no Postmark token at all, nothing is sent and the flows still complete (the
-Partners page shows invite links to copy; `consent_notice_sent` comes back
-`false`).
+The shared staging project uses Postmark validation only. The Functions
+override any live token or redirect for this project. Postmark receives
+a synthetic destination and checks the message without delivering it.
+Use synthetic records because the template body still goes to Postmark.
+
+A successful check is marked `validated`. The invitation link is available
+in the app. A founder can use the Trust Center to review an introduction.
+The API keeps `consent_notice_sent` false and no delivery timestamp is set.
+See `docs/postmark-integration.md` for the test command.
 
 ## Where to see it
 

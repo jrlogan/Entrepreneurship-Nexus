@@ -1,3 +1,4 @@
+import { postmarkConfig, submitPostmark } from './postmark';
 import { routeReferral, recordAccess, blocked } from './trust';
 import { mailbox } from './outreach';
 /**
@@ -574,7 +575,7 @@ const enqueueConsentEmail = async (
   email: string,
   ecosystemId: string,
   referringEsoId: string,
-): Promise<boolean> => {
+): Promise<boolean | 'validated'> => {
   const { url: consentUrl } = await createConsentLink(db, {
     personId,
     ecosystemId,
@@ -584,21 +585,9 @@ const enqueueConsentEmail = async (
     ttlDays: 30,
   });
 
-  const postmarkToken = process.env.POSTMARK_SERVER_TOKEN?.trim();
-  const fromEmail = process.env.POSTMARK_FROM_EMAIL?.trim();
-  if (!postmarkToken || !fromEmail) {
-    console.warn('Consent email not sent — POSTMARK_SERVER_TOKEN or POSTMARK_FROM_EMAIL not configured');
-    return false;
-  }
-
+  const config = postmarkConfig();
+  if (!config.serverToken || !config.fromEmail) return false;
   const greeting = firstName || 'there';
-
-  // Safe mode for test environments: every outbound message goes to one
-  // inbox instead of the real recipient, with the intended address in the
-  // subject. Same switch the notice queue in index.ts honours.
-  const redirect = process.env.POSTMARK_SAFE_MODE_REDIRECT?.trim();
-  const to = redirect || email;
-  const subjectPrefix = redirect ? `[REDIRECTED to ${email}] ` : '';
 
   // Resolve the ESO's display name for the referral attribution line.
   let esoName = 'your support organization';
@@ -611,17 +600,8 @@ const enqueueConsentEmail = async (
     // Non-critical — fallback is fine
   }
 
-  return fetch('https://api.postmarkapp.com/email', {
-    method: 'POST',
-    headers: {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      'X-Postmark-Server-Token': postmarkToken,
-    },
-    body: JSON.stringify({
-      From: fromEmail,
-      To: to,
-      Subject: `${subjectPrefix}${esoName} works with a regional entrepreneurship network — your choices`,
+  return submitPostmark(email, {
+      Subject: `${esoName} works with a regional entrepreneurship network — your choices`,
       TextBody: [
         `Hi ${greeting},`,
         '',
@@ -660,10 +640,8 @@ p{margin:0 0 16px}
 <p><a class="btn" href="${consentUrl}">Read the terms and choose</a></p>
 <p class="muted">If you do nothing, nothing more is shared. This link works for 30 days.</p>
 </div></body></html>`,
-      MessageStream: process.env.POSTMARK_MESSAGE_STREAM?.trim() || 'outbound',
-    }),
   }).then(
-    (r) => r.ok,
+    (r) => r.status === 'validated' ? 'validated' as const : true,
     (err) => { console.error('Consent email delivery failed:', err?.message); return false; },
   );
 };
@@ -695,7 +673,7 @@ export const ensureConsentNotice = async (
     if (profile.terms_accepted_ecosystems?.includes(ecosystemId) ||
         profile.withdrawn_ecosystems?.includes(ecosystemId)) return 0;
     const prev = profile.consent_notices?.[key];
-    if (prev && (prev.delivered !== false || prev.attempts >= 3 ||
+    if (prev && (prev.validated || prev.delivered !== false || prev.attempts >= 3 ||
         Date.parse(prev.attempted_at || prev.sent_at) > now - 86400000)) return 0;
     const attempts = (prev?.attempts ?? (prev ? 1 : 0)) + 1;
     tx.set(profileRef, { person_id: personId, consent_notices: {
@@ -706,6 +684,12 @@ export const ensureConsentNotice = async (
   if (!attempt) return false;
   if (!await reserveMail(db, email, orgId, 'privacy_notice')) return false;
   const sent = await enqueueConsentEmail(db, personId, firstName, email, ecosystemId, orgId);
+  if (sent === 'validated') {
+    await profileRef.set({ consent_notices: {
+      [key]: { validated: true, delivered: false, sent_at: null },
+    } }, { merge: true });
+    return false;
+  }
   if (sent) await profileRef.set({ consent_notices: {
     [key]: { delivered: true, sent_at: new Date().toISOString() },
   } }, { merge: true });

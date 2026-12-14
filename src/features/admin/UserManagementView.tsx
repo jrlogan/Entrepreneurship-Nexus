@@ -142,7 +142,7 @@ export const UserManagementView = ({
   const [isCreatingInvite, setIsCreatingInvite] = useState(false);
   const [requestActionError, setRequestActionError] = useState<string | null>(null);
   const [inviteActionError, setInviteActionError] = useState<string | null>(null);
-  const [inviteResult, setInviteResult] = useState<{ invite_url: string; action?: 'created' | 'resent'; email?: string } | null>(null);
+  const [inviteResult, setInviteResult] = useState<{ invite_url: string; email_status?: string; action?: 'created' | 'resent'; email?: string } | null>(null);
   const [resentInviteIds, setResentInviteIds] = useState<Set<string>>(new Set());
   const [applyingInviteId, setApplyingInviteId] = useState<string | null>(null);
 
@@ -365,7 +365,7 @@ export const UserManagementView = ({
         ...inviteForm,
         ecosystem_id: currentInviteEcosystemId,
       };
-      const result = await callHttpFunction<InviteFormState, { invite_url: string }>('createInvite', payload);
+      const result = await callHttpFunction<InviteFormState, { invite_url: string; email_status?: string }>('createInvite', payload);
       setInviteResult({ ...result, action: 'created', email: payload.email });
       setInviteForm((current) => ({ ...current, email: '', note: '' }));
       await loadInvites();
@@ -379,9 +379,9 @@ export const UserManagementView = ({
   const handleResendInvite = async (invite: Invite) => {
     setInviteActionError(null);
     try {
-      const result = await callHttpFunction<{ invite_id: string }, { invite_url: string }>('resendInvite', { invite_id: invite.id });
+      const result = await callHttpFunction<{ invite_id: string }, { invite_url: string; email_status?: string }>('resendInvite', { invite_id: invite.id });
       setInviteResult({ ...result, action: 'resent', email: invite.email });
-      setResentInviteIds((prev) => new Set(prev).add(invite.id));
+      if (result.email_status === 'sent') setResentInviteIds((prev) => new Set(prev).add(invite.id));
       await loadInvites();
     } catch (error: any) {
       setInviteActionError(error?.message || 'Unable to resend invite.');
@@ -515,6 +515,12 @@ export const UserManagementView = ({
                 <div className="font-semibold">
                   {inviteResult.action === 'resent' && !inviteResult.invite_url
                     ? `Role applied to ${inviteResult.email} — they are now active.`
+                    : inviteResult.email_status === 'validated'
+                    ? 'Postmark validated the invitation in test mode. No email was sent.'
+                    : inviteResult.email_status === 'suppressed'
+                    ? 'Email withheld by preferences or sending limits. Do not resend.'
+                    : inviteResult.email_status !== 'sent'
+                    ? 'Invitation saved. Email delivery was not confirmed.'
                     : inviteResult.action === 'resent'
                     ? `Email resent to ${inviteResult.email}`
                     : `Invite created — email sent to ${inviteResult.email}`}

@@ -77,7 +77,30 @@ If you want to override the secret for local testing:
 POSTMARK_INBOUND_WEBHOOK_SECRET=local-postmark-secret npm run simulate:postmark-inbound
 ```
 
-## Staging Test
+## Outbound validation on staging
+
+The project `entrepreneurship-nexus-staging` always uses `POSTMARK_API_TEST`
+and a synthetic destination. No server secret or real mailbox is needed.
+A live server token or safe-mode redirect cannot enable delivery there.
+Only use synthetic data. Message bodies and links are submitted to Postmark.
+This setting covers the Postmark transport, including approval requests,
+consent, invites and queued notices. Firebase Auth manages its own mail.
+
+From the project root, exercise the actual approval and privacy notice templates
+against Postmark with synthetic records in the local emulators.
+
+```bash
+npm run build:functions
+POSTMARK_SERVER_TOKEN=POSTMARK_API_TEST POSTMARK_FROM_EMAIL=notify@entrepreneurship.nexus \
+  npx firebase emulators:exec --project entrepreneurship-nexus-local --only auth,functions,firestore \
+  'node scripts/test-postmark-validation.cjs'
+```
+
+A validated request stays private until the founder decides. No delivery,
+inbox placement, bounce handling or inbound routing is verified by this test.
+Never forward a real production email into the shared sandbox.
+
+## Staging inbound test
 
 Use a separate Postmark inbound stream and a separate Firebase project for staging. Do not point test inbound mail at production while tuning parsing behavior.
 

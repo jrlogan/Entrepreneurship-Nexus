@@ -201,7 +201,7 @@ export const ReferralsView = ({
                 await repos.referrals.accept(selectedReferral.id);
                 let delivery = '';
                 if (acceptanceEmailMessage.trim()) {
-                    const result = await callHttpFunction<Record<string, string | undefined>, { sent: boolean }>('sendReferralDecisionEmail', {
+                    const result = await callHttpFunction<Record<string, string | undefined>, { sent: boolean; validated?: boolean }>('sendReferralDecisionEmail', {
                         referral_id: selectedReferral.id,
                         decision: 'accepted',
                         template: acceptanceEmailTemplate,
@@ -209,7 +209,7 @@ export const ReferralsView = ({
                         custom_subject: acceptanceEmailSubject || undefined,
                     });
                     if (result.sent) await repos.referrals.update(selectedReferral.id, { invite_sent_at: new Date().toISOString() });
-                    delivery = result.sent ? ' Email sent.' : ' Some email was withheld by preferences or sending limits.';
+                    delivery = result.validated ? ' Postmark test passed. No email was sent.' : result.sent ? ' Email sent.' : ' Some email was withheld by preferences or sending limits.';
                 }
                 setFeedbackTone('success');
                 setFeedbackMessage('Referral accepted.' + delivery);
@@ -260,7 +260,7 @@ export const ReferralsView = ({
         setIsProcessing(true);
         setFeedbackMessage(null);
         try {
-            const result = await callHttpFunction<Record<string, string | undefined>, { sent: boolean }>('sendReferralDecisionEmail', {
+            const result = await callHttpFunction<Record<string, string | undefined>, { sent: boolean; validated?: boolean }>('sendReferralDecisionEmail', {
                 referral_id: selectedReferral.id,
                 decision: 'accepted',
                 note: responseNote,
@@ -268,6 +268,12 @@ export const ReferralsView = ({
                 message: acceptanceEmailMessage,
                 custom_subject: acceptanceEmailSubject || undefined,
             });
+            if (result.validated) {
+                setFeedbackTone('success');
+                setFeedbackMessage('Postmark test passed. No email was sent.');
+                setActivePanel(null);
+                return;
+            }
             if (!result.sent) {
                 setFeedbackTone('error');
                 setFeedbackMessage('Some email was withheld by preferences or sending limits. Do not resend.');
@@ -621,7 +627,7 @@ ${receiverOrg}
         setIsProcessing(true);
         setFeedbackMessage(null);
         try {
-            await callHttpFunction('sendReferralReminder', {
+            const result = await callHttpFunction<object, { status?: string }>('sendReferralReminder', {
                 referral_id: referralId,
                 mode,
                 message: mode === 'follow_up'
@@ -629,7 +635,7 @@ ${receiverOrg}
                     : '',
             });
             setFeedbackTone('success');
-            setFeedbackMessage(mode === 'follow_up'
+            setFeedbackMessage(result.status === 'validated' ? 'Postmark test passed. No email was sent.' : mode === 'follow_up'
                 ? 'Follow-up email sent to the receiving organization.'
                 : 'Reminder email sent to the receiving organization.');
         } catch (error: any) {
