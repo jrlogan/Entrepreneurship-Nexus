@@ -105,7 +105,7 @@ export const SharingControls: React.FC<Props> = ({ myOrg, organizations, referra
         const aRel = a.hasRelationship ? 1 : 0;
         const bRel = b.hasRelationship ? 1 : 0;
         if (aRel !== bRel) return bRel - aRel;
-        return a.org.name.localeCompare(b.org.name);
+        return (a.org.name || a.org.id).localeCompare(b.org.name || b.org.id);
       });
     return list;
   }, [organizations, policies, referrals, interactions, myOrg.id, scopeEcosystemId]);

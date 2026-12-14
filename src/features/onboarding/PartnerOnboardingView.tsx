@@ -170,7 +170,8 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
           </ul>
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
             <div className="font-semibold text-gray-900">The privacy model you are signing up to</div>
-            <div className="mt-2"><strong>Always shared</strong> with partners who work with the same entrepreneur: name and email, and the fact of each other's activity (who, what kind, when).</div>
+            <div className="mt-2">{membershipTierOf(organization) === 'referral_partner' ? 'You receive individual referrals without access to the directory.' : 'Members working with the same entrepreneur can see their name and the fact of partner activity.'}</div>
+            <div className="mt-2"><strong>Contact only for the requested help.</strong> A referral releases the named person’s email after acceptance. Never add anyone to a mailing list, pitch unrelated services or pass their contact details along. Stop when asked.</div>
             <div className="mt-1"><strong>Only with the entrepreneur's consent</strong>: directory listing, and the details of another organization's records.</div>
             <div className="mt-1"><strong>Never shared</strong>: your notes, financials, and your internal record IDs.</div>
           </div>

@@ -199,7 +199,8 @@ service cloud.firestore {
       return isEsoOperator() &&
         currentOrgId() != null &&
         (currentOrgId() in resource.data.managed_by_ids) &&
-        request.resource.data.managed_by_ids == resource.data.managed_by_ids;
+        request.resource.data.managed_by_ids == resource.data.managed_by_ids &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['membership_tier', 'tax_status']);
     }
 
     // Support organizations (ESOs, funders, resource providers) are public
@@ -265,8 +266,21 @@ service cloud.firestore {
         resource.data.referring_org_id == currentOrgId() ||
         resource.data.receiving_org_id == currentOrgId()
       );
-      allow create: if canCreateReferral() && inCallerEcosystem(request.resource.data.ecosystem_id);
-      allow update, delete: if canManageReferral(resource.data) && inCallerEcosystem(resource.data.ecosystem_id);
+      allow create: if canCreateReferral() && inCallerEcosystem(request.resource.data.ecosystem_id) &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.referring_org_id != request.resource.data.receiving_org_id &&
+        request.resource.data.referring_org_id == currentOrgId() &&
+        request.resource.data.subject_org_id == currentOrgId() &&
+        request.resource.data.subject_person_id == request.auth.uid &&
+        request.resource.data.get('intake_type', '') in ['self_introduction', 'access_request'];
+      allow update: if canManageReferral(resource.data) && inCallerEcosystem(resource.data.ecosystem_id) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'referring_org_id', 'receiving_org_id', 'subject_person_id', 'subject_org_id', 'ecosystem_id', 'entrepreneur_agreed', 'founder_approved_at', 'intake_type'
+        ]) && (request.resource.data.status == resource.data.status ||
+          ((isReceivingOrgMember(resource.data) || isNetworkAdmin()) &&
+           ((resource.data.status == 'pending' && request.resource.data.status in ['accepted', 'rejected']) ||
+            (resource.data.status == 'accepted' && request.resource.data.status == 'completed'))));
+      allow delete: if canManageReferral(resource.data) && inCallerEcosystem(resource.data.ecosystem_id);
     }
 
     match /interactions/{interactionId} {

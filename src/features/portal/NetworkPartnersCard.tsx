@@ -25,7 +25,7 @@ export const NetworkPartnersCard = ({
   );
   const signedOf = (org: Organization) => (org as Organization & { _compact_signed?: boolean })._compact_signed;
   const isReferralPartner = (org: Organization) => org.membership_tier === 'referral_partner';
-  const byName = (a: Organization, b: Organization) => a.name.localeCompare(b.name);
+  const byName = (a: Organization, b: Organization) => (a.name || a.id).localeCompare(b.name || b.id);
   const members = supportOrgs.filter((org) => signedOf(org) === true && !isReferralPartner(org)).sort(byName);
   const referralPartners = supportOrgs.filter((org) => signedOf(org) === true && isReferralPartner(org)).sort(byName);
   const resources = supportOrgs.filter((org) => signedOf(org) !== true).sort(byName);

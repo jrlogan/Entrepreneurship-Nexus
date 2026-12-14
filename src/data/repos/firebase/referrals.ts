@@ -1,3 +1,4 @@
+import { callHttpFunction } from '../../../services/httpFunctionClient';
 import { deleteField } from 'firebase/firestore';
 import { getDocument, queryCollection, whereEquals, setDocument, updateDocument } from '../../../services/firestoreClient';
 import type { Referral, ReferralStatus } from '../../../domain/referrals/types';
@@ -21,7 +22,16 @@ export class FirebaseReferralsRepo {
         delivered_at: referral.delivered_at || now,
         date: referral.date || now,
     };
-    await setDocument('referrals', referral.id, doc);
+    if (referral.intake_type === 'self_introduction' || referral.intake_type === 'access_request') {
+      await setDocument('referrals', referral.id, doc);
+    } else {
+      await callHttpFunction('submitReferralForm', {
+        receiving_org_id: referral.receiving_org_id, subject_person_id: referral.subject_person_id,
+        subject_org_id: referral.subject_org_id, notes: referral.notes,
+        allow_intro_contact: referral.entrepreneur_agreed, ecosystem_id: referral.ecosystem_id,
+        referring_org_id: referral.referring_org_id,
+      });
+    }
     this.networkView.invalidate();
   }
 

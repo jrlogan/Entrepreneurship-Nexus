@@ -21,7 +21,7 @@ const orgAgreementsRepo = new FirebaseOrgAgreementsRepo();
 
 type PartnerStatus = { signedCount: number; signedAt: string | null };
 
-const emptyForm = { name: '', website: '', contactName: '', contactEmail: '', tier: 'member' as MembershipTier };
+const emptyForm = { name: '', website: '', contactName: '', contactEmail: '', tier: 'referral_partner' as MembershipTier, taxStatus: 'other' as Organization['tax_status'] };
 
 export const PartnersView = ({
   organizations,
@@ -49,6 +49,27 @@ export const PartnersView = ({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+
+  type Outreach = { metrics?: Record<string, { received: number; accepted: number; pending: number; overdue: number;
+    contacts: number; previous: number; attempts: number; waiting: number }>; paused: string[]; reports: Record<string, number> };
+  const [outreach, setOutreach] = useState<Outreach | null>(null);
+  const [outreachError, setOutreachError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const manageOutreach = useCallback(async (org_id?: string, paused?: boolean) => {
+    if (viewerRole !== 'platform_admin') return;
+    setSaving(true);
+    setOutreachError('');
+    try {
+      if (isDemo) {
+        setOutreach(prev => ({ reports: {}, paused: paused && org_id ? [...(prev?.paused || []), org_id] : (prev?.paused || []).filter(id => id !== org_id) }));
+      } else {
+        setOutreach(await callHttpFunction<object, Outreach>('manageOutreach', { org_id, paused, ecosystem_id: ecosystem.id }));
+      }
+    } catch {
+      setOutreachError('Could not verify email permissions. Refresh before making another change.');
+    } finally { setSaving(false); }
+  }, [isDemo, viewerRole, ecosystem.id]);
+  useEffect(() => { void manageOutreach(); }, [manageOutreach]);
 
   const loadStatuses = useCallback(async () => {
     if (isDemo) return;
@@ -85,7 +106,7 @@ export const PartnersView = ({
         description: '',
         url: website ? (website.startsWith('http') ? website : `https://${website}`) : undefined,
         email: form.contactEmail.trim().toLowerCase(),
-        tax_status: form.tier === 'referral_partner' ? 'for_profit' : 'non_profit',
+        tax_status: form.taxStatus,
         membership_tier: form.tier,
         roles: ['eso'],
         classification: { industry_tags: [] },
@@ -159,6 +180,13 @@ export const PartnersView = ({
             <input className={FORM_INPUT_CLASS} type="email" value={form.contactEmail} onChange={(e) => setForm({ ...form, contactEmail: e.target.value })} />
           </div>
           <div className="sm:col-span-2">
+            <label className={FORM_LABEL_CLASS}>Organization type
+              <select className={FORM_INPUT_CLASS} value={form.taxStatus} onChange={e => setForm({ ...form, taxStatus: e.target.value as Organization['tax_status'] })}>
+                <option value="other">Other or unknown</option><option value="for_profit">For profit</option>
+                <option value="non_profit">Nonprofit</option><option value="government">Government</option>
+              </select>
+            </label>
+            <p className="mt-3 text-sm text-gray-700">Start with referral access. Grant full membership only after reviewing the partner’s need for directory access and its outreach practices. Neither tier permits marketing.</p>
             <label className={FORM_LABEL_CLASS}>How they take part</label>
             <div className="mt-1 grid gap-2 sm:grid-cols-2">
               {(['member', 'referral_partner'] as MembershipTier[]).map((tier) => (
@@ -180,7 +208,7 @@ export const PartnersView = ({
         {error && <p className="mt-3 text-sm text-red-700">{error}</p>}
         {inviteUrl && (
           <div className="mt-3 rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-            Invitation created{isDemo ? ' (demo — not sent)' : ' and emailed'}. You can also send this link yourself:
+            Invitation created{isDemo ? ' (demo — not sent)' : ''}. Use this link only with the intended admin who requested access.
             <div className="mt-1 break-all font-mono text-xs">{inviteUrl}</div>
           </div>
         )}
@@ -195,19 +223,40 @@ export const PartnersView = ({
       </Card>
 
       <Card title={`Partner organizations (${partners.length})`}>
+        {outreachError && <p role="alert" className="text-sm text-red-700">{outreachError}</p>}
+        {outreach && viewerRole === 'platform_admin' && <p className="mb-2 text-sm text-gray-600">
+          Contact disclosures count one per founder per UTC day in this network. Reports (30 days) and optional email attempts (24 hours) span all networks. Pausing optional email applies across all networks. Privacy notices and operational messages continue.
+        </p>}
         {partners.length === 0 ? (
           <p className="text-sm text-gray-500">No partners yet. Invite the first one above.</p>
         ) : (
           <ul className="divide-y divide-gray-100">
             {partners.map((org) => {
               const status = statusLabel(org);
+              const m = outreach?.metrics?.[org.id];
               return (
                 <li key={org.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <button type="button" onClick={() => onSelectOrganization(org.id)} className="text-left">
                     <div className="font-medium text-gray-900 hover:underline">{org.name}</div>
                     <div className="text-xs text-gray-500">{org.url || org.email || org.id}</div>
                   </button>
+                  {m && viewerRole === 'platform_admin' && <div className="text-xs leading-5 text-gray-600">
+                    <p>{m.accepted} of {m.received} incoming accepted · {m.pending} pending · <span className={m.overdue ? 'font-semibold text-amber-800' : ''}>{m.overdue} over 7 days</span></p>
+                    <p>{m.waiting} awaiting founders · {m.attempts} optional email attempts</p>
+                    <p className={m.contacts >= 10 && m.contacts >= m.previous * 2 ? 'font-semibold text-amber-800' : ''}>
+                      {m.contacts} contact disclosures in 7 days · {m.previous} previous week
+                    </p>
+                  </div>}
                   <span className="flex flex-wrap items-center gap-2">
+                    {outreach && viewerRole === 'platform_admin' && <>
+                      <span className={outreach.reports[org.id] ? 'text-sm font-semibold text-red-700' : 'text-xs text-gray-500'}>
+                        Reports · {outreach.reports[org.id] || 0}
+                      </span>
+                      <button type="button" className="rounded border px-3 py-1 text-sm" disabled={saving || !!outreachError}
+                        onClick={() => void manageOutreach(org.id, !outreach.paused.includes(org.id))}>
+                        {outreach.paused.includes(org.id) ? 'Resume optional email' : 'Pause optional email'}
+                      </button>
+                    </>}
                     {membershipTierOf(org) === 'referral_partner' && (
                       <span className="rounded-full bg-purple-100 px-2.5 py-1 text-xs font-semibold text-purple-800">Referral partner</span>
                     )}

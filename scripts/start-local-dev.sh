@@ -33,7 +33,7 @@ trap cleanup EXIT INT TERM
 is_port_open() {
   local host="$1"
   local port="$2"
-  python - "$host" "$port" <<'PY'
+  python3 - "$host" "$port" <<'PY'
 import socket
 import sys
 
@@ -85,7 +85,7 @@ else
   npm run firebase:emulators > /tmp/entrepreneurship-nexus-emulators.log 2>&1 &
   EMULATOR_PID=$!
 
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 180); do
     if emulators_ready; then
       break
     fi

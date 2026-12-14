@@ -1074,7 +1074,7 @@ export const OrganizationDetailView = ({
                       )}
                       {referralJustCreated && (
                           <div className="flex items-center justify-between gap-4 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900">
-                              <span>Referral created. To assign an owner, send an intro email, add notes, or set a follow-up date, open it in the Referrals section.</span>
+                              <span>Introduction submitted. If founder approval is required, it will appear in Referrals after approval.</span>
                               <div className="flex items-center gap-2 shrink-0">
                                   {onNavigateToReferrals && (
                                       <button

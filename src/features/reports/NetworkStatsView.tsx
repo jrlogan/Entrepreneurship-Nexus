@@ -94,7 +94,7 @@ export const NetworkStatsView = () => {
         <div className="flex items-center gap-4">
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input type="checkbox" checked={publication} onChange={(e) => setPublication(e.target.checked)} />
-            Publication view (hide counts under {SMALL_CELL_THRESHOLD})
+            Publication view (hide people counts under {SMALL_CELL_THRESHOLD})
           </label>
           <button type="button" onClick={downloadCsv} disabled={!stats} className="rounded border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40">
             Download CSV

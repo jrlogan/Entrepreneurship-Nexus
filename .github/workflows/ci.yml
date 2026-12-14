@@ -34,3 +34,10 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: npm run test:rules:emulated
+
+      - name: Test invitations, referrals, consent and outreach
+        env:
+          FUNCTIONS_BASE_URL: http://127.0.0.1:55001/entrepreneurship-nexus-local/us-central1
+          APP_BASE_URL: http://127.0.0.1:3100
+        run: |
+          npx firebase emulators:exec --project entrepreneurship-nexus-local --only auth,firestore,functions "npm --prefix functions run test:emulator"

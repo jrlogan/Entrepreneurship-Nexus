@@ -1,5 +1,7 @@
 # The partner pilot
 
+See [Partner outreach](OUTREACH.md) for permissions, sending limits and how to respond to complaints.
+
 How a handful of partner organizations join the network, connect their own
 systems, and start working together — and what was set aside to keep the MVP
 small enough to review.

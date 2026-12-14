@@ -245,7 +245,7 @@ export const Avatar: React.FC<AvatarProps> = ({ src, name, size = 'md', classNam
 
   // Deterministic color based on name length
   const colors = ['bg-indigo-100 text-indigo-600', 'bg-green-100 text-green-600', 'bg-blue-100 text-blue-600', 'bg-purple-100 text-purple-600', 'bg-pink-100 text-pink-600'];
-  const colorClass = colors[name.length % colors.length];
+  const colorClass = colors[(name || '').length % colors.length];
   const canEnlarge = enlargeable && !!src;
 
   return (
@@ -285,10 +285,10 @@ export const CompanyLogo: React.FC<CompanyLogoProps> = ({ src, name, size = 'md'
     xl: 'w-24 h-24 text-2xl',
   };
 
-  const initial = name.substring(0, 1).toUpperCase();
+  const initial = (name || '?').substring(0, 1).toUpperCase();
   // Deterministic grayscale/monochrome feel for orgs
   const colors = ['bg-gray-100 text-gray-600', 'bg-slate-100 text-slate-600', 'bg-zinc-100 text-zinc-600'];
-  const colorClass = colors[name.length % colors.length];
+  const colorClass = colors[(name || '').length % colors.length];
   const canEnlarge = enlargeable && !!src;
 
   return (

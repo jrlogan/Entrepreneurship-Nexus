@@ -22,7 +22,7 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
     const [selectedPersonId, setSelectedPersonId] = useState('');
     const [contactName, setContactName] = useState('');
     const [notes, setNotes] = useState('');
-    const [sendEmail, setSendEmail] = useState(false);
+    const [agreed, setAgreed] = useState(false);
     const [availablePeople, setAvailablePeople] = useState<Person[]>([]);
     const [formError, setFormError] = useState('');
 
@@ -33,8 +33,7 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
             setSelectedPersonId(subjectPersonId || '');
             setContactName('');
             setNotes('');
-            // Default to sending email when a specific person context is provided
-            setSendEmail(!!subjectPersonId);
+            setAgreed(false);
         }
     }, [isOpen, subjectOrg, subjectPersonId]);
 
@@ -64,10 +63,6 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
         };
     }, [activeSubjectId, repos]);
 
-    // Fetch context for preview
-    const subjectPerson = availablePeople.find(p => p.id === selectedPersonId);
-    const referringOrg = organizations.find(o => o.id === currentOrgId);
-    const receivingOrg = organizations.find(o => o.id === receivingOrgId);
     // Filter potential subjects (exclude current org)
     const subjectCandidates = organizations.filter(o => o.id !== currentOrgId);
 
@@ -78,7 +73,11 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
         o.roles.includes('eso')
     );
 
-    const handleSave = () => {
+    const recipient = targetOrgs.find(o => o.id === receivingOrgId);
+    const needsApproval = recipient?.tax_status === 'for_profit' || recipient?.membership_tier === 'referral_partner'
+        || (recipient as { _membership_tier?: string } | undefined)?._membership_tier === 'referral_partner';
+    const [saving, setSaving] = useState(false);
+    const handleSave = async () => {
         setFormError('');
         if (!receivingOrgId) {
             setFormError('Please select a recipient organization.');
@@ -89,35 +88,38 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
             return;
         }
 
-        let finalNotes = notes;
-        let finalPersonId = selectedPersonId;
+        const finalNotes = !selectedPersonId && contactName
+            ? `Primary Contact: ${contactName}\n\n${notes}` : notes;
 
-        // Logic: If no person selected but contact name provided, use it in notes
-        if (!finalPersonId && contactName) {
-            finalNotes = `Primary Contact: ${contactName}\n\n${notes}`;
-            finalPersonId = 'unknown_person';
-        } else if (!finalPersonId) {
-             finalPersonId = 'unknown_person';
+        if (needsApproval && !selectedPersonId) {
+            setFormError('Select a founder with an email address or use the full referral form.');
+            return;
         }
+        setSaving(true);
+        try {
+            await onSave({
+                referring_org_id: currentOrgId,
+                receiving_org_id: receivingOrgId,
+                subject_org_id: activeSubjectId,
+                subject_person_id: selectedPersonId || null,
+                date: new Date().toISOString(),
+                status: 'pending',
+                notes: finalNotes,
+                ecosystem_id: viewer.ecosystemId,
+                entrepreneur_agreed: agreed,
+                intro_email_sent: false
+            });
 
-        onSave({
-            referring_org_id: currentOrgId,
-            receiving_org_id: receivingOrgId,
-            subject_org_id: activeSubjectId,
-            subject_person_id: finalPersonId, 
-            date: new Date().toISOString().split('T')[0],
-            status: 'pending',
-            notes: finalNotes,
-            intro_email_sent: sendEmail
-        });
-        
-        setReceivingOrgId('');
-        setSelectedSubjectId('');
-        setSelectedPersonId('');
-        setContactName('');
-        setNotes('');
-        setSendEmail(false);
-        onClose();
+            setReceivingOrgId('');
+            setSelectedSubjectId('');
+            setSelectedPersonId('');
+            setContactName('');
+            setNotes('');
+            setAgreed(false);
+            onClose();
+        } catch (error) {
+            setFormError(error instanceof Error ? error.message : 'Unable to submit this introduction.');
+        } finally { setSaving(false); }
     };
 
     const modalTitle = activeSubject ? `Refer ${activeSubject.name}` : "New Referral";
@@ -136,7 +138,7 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
                             value={selectedSubjectId} 
                             onChange={e => {
                                 setSelectedSubjectId(e.target.value);
-                                setSelectedPersonId(''); // Reset person when org changes
+                                setAgreed(false); setSelectedPersonId(''); // Reset person when org changes
                             }}
                         >
                             <option value="">-- Select Organization --</option>
@@ -156,7 +158,7 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
                                 id="referral-subject-person"
                                 className={FORM_SELECT_CLASS}
                                 value={selectedPersonId}
-                                onChange={e => setSelectedPersonId(e.target.value)}
+                                onChange={e => { setAgreed(false); setSelectedPersonId(e.target.value); }}
                             >
                                 <option value="">-- Select Person (Optional) --</option>
                                 {availablePeople.map(p => (
@@ -180,7 +182,7 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
                 
                 <div>
                     <label htmlFor="referral-recipient-org" className={FORM_LABEL_CLASS}>Recipient Organization (ESO)</label>
-                    <select id="referral-recipient-org" className={FORM_SELECT_CLASS} value={receivingOrgId} onChange={e => setReceivingOrgId(e.target.value)}>
+                    <select id="referral-recipient-org" className={FORM_SELECT_CLASS} value={receivingOrgId} onChange={e => { setAgreed(false); setReceivingOrgId(e.target.value); }}>
                         <option value="">-- Select Partner --</option>
                         {targetOrgs.map(o => (
                             <option key={o.id} value={o.id}>{o.name}</option>
@@ -200,50 +202,16 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
                     />
                 </div>
 
-                <div className="flex items-center gap-2">
-                    <input 
-                        type="checkbox" 
-                        id="sendEmail" 
-                        checked={sendEmail} 
-                        onChange={e => setSendEmail(e.target.checked)}
-                        className="rounded text-indigo-600 focus:ring-indigo-500 h-4 w-4 border-gray-300"
-                    />
-                    <label htmlFor="sendEmail" className="text-sm text-gray-700 font-medium">Send Automated Introduction Email</label>
-                </div>
-
-                {sendEmail && (
-                    <div className="border border-indigo-200 rounded-md overflow-hidden text-sm bg-indigo-50/50 animate-in fade-in">
-                        <div className="bg-indigo-100 px-3 py-2 border-b border-indigo-200 flex justify-between items-center">
-                            <span className="font-bold text-indigo-900 text-xs uppercase tracking-wide">Email Preview</span>
-                        </div>
-                        <div className="p-3 space-y-2 font-mono text-xs">
-                            <div className="flex gap-2">
-                                <span className="text-gray-500 w-12 text-right">To:</span> 
-                                <span className="text-gray-800">{subjectPerson?.email || 'candidate@example.com'}</span>
-                            </div>
-                            <div className="flex gap-2">
-                                <span className="text-gray-500 w-12 text-right">Subject:</span> 
-                                <span className="text-gray-800 font-bold">Introduction: {referringOrg?.name || 'My Org'} → {receivingOrg?.name || 'Partner Org'}</span>
-                            </div>
-                            <div className="pt-2 border-t border-indigo-100 mt-2 text-gray-700 whitespace-pre-wrap leading-relaxed">
-{`Hello ${receivingOrg?.name || 'Partner'} Team,
-
-I'd like to introduce ${subjectPerson ? `${subjectPerson.first_name} ${subjectPerson.last_name}` : contactName || 'our client'} from ${activeSubject?.name || 'Client Org'}.
-
-${notes || '(Your notes will appear here...)'}
-
-Best,
-[Your name]
-${referringOrg?.name || 'Organization'}`}
-                            </div>
-                        </div>
-                    </div>
-                )}
+                {needsApproval && <p className="rounded bg-indigo-50 p-3 text-sm text-indigo-900">The founder has seven days to review your note. Nexus will only deliver this introduction if they approve.</p>}
+                <label className="flex items-start gap-2 rounded bg-slate-50 p-3 text-sm">
+                    <input type="checkbox" className="mt-1" checked={agreed} onChange={e => setAgreed(e.target.checked)} />
+                    I confirm the entrepreneur agreed to this introduction and follow-up about the requested help. This does not authorize marketing.
+                </label>
 
                 {formError && <p className="text-sm text-red-600 mt-2">{formError}</p>}
                 <div className="flex justify-end pt-2 gap-2">
                     <button onClick={onClose} className="px-4 py-2 border rounded hover:bg-gray-50 text-sm">Cancel</button>
-                    <button onClick={handleSave} className="px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700 text-sm">Send Referral</button>
+                    <button onClick={handleSave} disabled={!agreed || saving} className="disabled:opacity-50 px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700 text-sm">{needsApproval ? 'Request founder approval' : 'Send Referral'}</button>
                 </div>
             </div>
         </Modal>

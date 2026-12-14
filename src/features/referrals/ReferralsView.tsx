@@ -130,7 +130,6 @@ export const ReferralsView = ({
     const orgTemplates: Array<{id: string; name: string; subject?: string; body: string}> = viewerOrg?.referral_templates || [];
     const orgTemplateIds = new Set(personalTemplates.map(t => t.id));
     const allTemplates = [...personalTemplates, ...orgTemplates.filter(t => !orgTemplateIds.has(t.id))];
-    const defaultInviteTemplate = allTemplates[0]?.body || '';
 
     // Calculate Counts
     const incomingCount = allReferrals.filter(r => r.receiving_org_id === currentOrgId && r.status === 'pending').length;
@@ -165,7 +164,7 @@ export const ReferralsView = ({
             setIsCreateModalOpen(false);
             onRefresh?.();
         } catch (error) {
-            console.error('Failed to create referral:', error);
+            throw error;
         } finally {
             setIsProcessing(false);
         }
@@ -182,16 +181,12 @@ export const ReferralsView = ({
         setAssignedOwnerSearch('');
         setPendingAction(null);
         setSendAcceptanceEmail(false);
-        setSendDeclineEmail(true);
+        setSendDeclineEmail(false);
         setAcceptanceEmailTemplate('schedule_link');
         setAcceptanceEmailLink('');
-        setAcceptanceEmailMessage(defaultInviteTemplate);
+        setAcceptanceEmailMessage('');
         setAcceptanceEmailSubject(allTemplates[0]?.subject || '');
-        // Default addAsClient based on whether subject org is already a client
-        const subjectOrgId = ref.subject_org_id;
-        const subjectOrg = subjectOrgId ? organizations.find((o: any) => o.id === subjectOrgId) : null;
-        const alreadyClient = subjectOrg?.managed_by_ids?.includes(currentOrgId) || false;
-        setAddAsClient(!alreadyClient);
+        setAddAsClient(false);
 
         // Reset Interaction defaults
         setIntDate(new Date().toISOString().split('T')[0]);
@@ -204,29 +199,20 @@ export const ReferralsView = ({
             setIsProcessing(true);
             try {
                 await repos.referrals.accept(selectedReferral.id);
+                let delivery = '';
                 if (acceptanceEmailMessage.trim()) {
-                    await callHttpFunction('sendReferralDecisionEmail', {
+                    const result = await callHttpFunction<Record<string, string | undefined>, { sent: boolean }>('sendReferralDecisionEmail', {
                         referral_id: selectedReferral.id,
                         decision: 'accepted',
                         template: acceptanceEmailTemplate,
                         message: acceptanceEmailMessage,
                         custom_subject: acceptanceEmailSubject || undefined,
                     });
-                    await repos.referrals.update(selectedReferral.id, { invite_sent_at: new Date().toISOString() });
-                }
-                // Auto-link subject org as client when accepting
-                if (selectedReferral.subject_org_id) {
-                    const subjectOrg = organizations.find((o: any) => o.id === selectedReferral.subject_org_id);
-                    if (subjectOrg && !subjectOrg.managed_by_ids?.includes(currentOrgId)) {
-                        await repos.organizations.update(selectedReferral.subject_org_id, {
-                            managed_by_ids: [...(subjectOrg.managed_by_ids || []), currentOrgId],
-                        });
-                    }
+                    if (result.sent) await repos.referrals.update(selectedReferral.id, { invite_sent_at: new Date().toISOString() });
+                    delivery = result.sent ? ' Email sent.' : ' Some email was withheld by preferences or sending limits.';
                 }
                 setFeedbackTone('success');
-                setFeedbackMessage(acceptanceEmailMessage.trim()
-                    ? 'Referral accepted and invite email sent.'
-                    : 'Referral accepted.');
+                setFeedbackMessage('Referral accepted.' + delivery);
                 setSelectedReferral(null);
                 onRefresh?.();
             } catch (error: any) {
@@ -274,7 +260,7 @@ export const ReferralsView = ({
         setIsProcessing(true);
         setFeedbackMessage(null);
         try {
-            await callHttpFunction('sendReferralDecisionEmail', {
+            const result = await callHttpFunction<Record<string, string | undefined>, { sent: boolean }>('sendReferralDecisionEmail', {
                 referral_id: selectedReferral.id,
                 decision: 'accepted',
                 note: responseNote,
@@ -282,6 +268,11 @@ export const ReferralsView = ({
                 message: acceptanceEmailMessage,
                 custom_subject: acceptanceEmailSubject || undefined,
             });
+            if (!result.sent) {
+                setFeedbackTone('error');
+                setFeedbackMessage('Some email was withheld by preferences or sending limits. Do not resend.');
+                return;
+            }
             await repos.referrals.update(selectedReferral.id, { invite_sent_at: new Date().toISOString() });
             setFeedbackTone('success');
             setFeedbackMessage('Next-steps email sent.');
@@ -660,7 +651,7 @@ ${receiverOrg}
         }
 
         const fullName = `${person.first_name} ${person.last_name}`.toLowerCase();
-        return fullName.includes(term) || person.email.toLowerCase().includes(term) || (person.role || '').toLowerCase().includes(term);
+        return fullName.includes(term) || (person.email || '').toLowerCase().includes(term) || (person.role || '').toLowerCase().includes(term);
     });
     const hasAcceptanceEmailRecipients = selectedReferral
         ? !!people.find((person) => person.id === selectedReferral.subject_person_id)?.email
@@ -695,7 +686,7 @@ I'd love to learn more about what you're working on and how we can help. [Add yo
         <div className="space-y-6">
              <div className="flex justify-between items-center">
                  <h2 className="text-2xl font-bold text-gray-800">Referrals</h2>
-                 <div className="flex items-center gap-2">
+                 {viewerOrg?.membership_tier !== 'referral_partner' && <div className="flex items-center gap-2">
                      <button
                         onClick={() => { setShowReferralForm(false); setIsCreateModalOpen(true); }}
                         className="px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700 text-sm font-medium"
@@ -708,8 +699,9 @@ I'd love to learn more about what you're working on and how we can help. [Add yo
                      >
                         {showReferralForm ? 'Hide Form' : 'Formal Referral Form'}
                      </button>
-                 </div>
+                 </div>}
              </div>
+             <p className="text-sm text-slate-600">Use referrals only for help the entrepreneur requested. Never send sales pitches or add contacts to a mailing list. Respect requests to stop.</p>
 
              {showReferralForm && (
                  <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
@@ -887,7 +879,7 @@ I'd love to learn more about what you're working on and how we can help. [Add yo
                             const subjectOrg = organizations.find((o: any) => o.id === ref.subject_org_id);
                             const statusPresentation = getStatusPresentation(ref);
                             return (
-                                <tr key={ref.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => handleOpen(ref)}>
+                                <tr data-referral-id={ref.id} key={ref.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => handleOpen(ref)}>
                                     {activeTab !== 'outgoing' && (
                                         <td className="px-6 py-4 text-sm text-gray-900 font-medium">
                                             {organizations.find(o => o.id === ref.referring_org_id) && onSelectOrganization ? (
@@ -1045,6 +1037,7 @@ I'd love to learn more about what you're working on and how we can help. [Add yo
                              <div className="mb-2">
                                  <span className="font-bold text-gray-500">Introduction Note:</span>
                                  <p className="mt-1 text-gray-800 italic bg-white p-2 rounded border">{selectedReferral.notes}</p>
+                                 {selectedReferral.introduction_contact && <p className="mt-2 text-sm">Contact for this introduction only — {[selectedReferral.introduction_contact.email, selectedReferral.introduction_contact.phone].filter(Boolean).join(' · ')}</p>}
                              </div>
                              <div className="flex flex-wrap gap-2 text-xs text-gray-400 mt-2">
                                  {selectedReferral.delivered_at && <span>Delivered: {new Date(selectedReferral.delivered_at).toLocaleDateString()}</span>}
@@ -1305,7 +1298,7 @@ I'd love to learn more about what you're working on and how we can help. [Add yo
                                                 </>
                                             ) : (
                                                 <div className="rounded border border-green-300 bg-white px-3 py-2 text-xs text-green-800">
-                                                    No email on file for this entrepreneur — you can send an invite after accepting from the referral detail.
+                                                    Contact information may become available after acceptance. Use it only for this introduction.
                                                     {subjectPerson && onSelectPerson && (
                                                         <button type="button" onClick={() => { setSelectedReferral(null); onSelectPerson(subjectPerson.id); }}
                                                             className="block mt-1 underline font-medium hover:text-green-700">

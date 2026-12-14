@@ -399,3 +399,22 @@ const find = (list, id) => list.find((x) => x.id === id);
         strict_1.default.equal(find(view.people, 'person_grace')?._visibility, 'works_with');
     });
 });
+(0, node_test_1.describe)('directory outreach boundaries', () => {
+    (0, node_test_1.it)('writing a meeting, participation or outgoing introduction cannot reveal an address', () => {
+        const data = baseData();
+        data.organizations.find(o => o.id === 'org_sam_co').email = 'sales@example.com';
+        data.interactions.push({ ...data.interactions[0], organization_id: 'org_sam_co', subject_person_id: 'person_sam' });
+        data.participations.push({ ...data.participations[0], recipient_person_id: 'person_sam' });
+        data.referrals.push({ ...data.referrals[0], subject_person_id: 'person_sam', subject_org_id: 'org_sam_co' });
+        const view = (0, policy_1.buildNetworkView)(staff('org_mh', 'staff_mh'), data);
+        strict_1.default.equal(find(view.people, 'person_sam').email, undefined);
+        strict_1.default.equal(find(view.organizations, 'org_sam_co').email, undefined);
+    });
+    (0, node_test_1.it)('acceptance covers the named founder only', () => {
+        const data = baseData();
+        data.people[1].organization_id = 'org_grace_co';
+        const view = (0, policy_1.buildNetworkView)(staff('org_ef', 'staff_ef'), data);
+        strict_1.default.equal(find(view.people, 'person_grace').email, 'grace@example.com');
+        strict_1.default.equal(find(view.people, 'person_sam').email, undefined);
+    });
+});

@@ -259,9 +259,27 @@ const buildNetworkView = (viewer, data) => {
         : new Set();
     // Email is shared only once the organization needs it: a referral it has
     // not yet accepted shows the person, not how to reach them.
-    const mayContact = isStaff && hasSigned
-        ? (0, exports.computeWorksWith)(viewer.orgId, data, { acceptedOnly: true, referralsOnly: isReferralPartner })
-        : new Set();
+    // Logging activity, adding participation or sending a referral is not
+    // permission to obtain a contact address. Never expand to co-founders.
+    const mayContact = new Set();
+    if (isStaff && hasSigned && viewer.orgId) {
+        if (!isReferralPartner) {
+            for (const person of data.people) {
+                if (person.created_by_org_id === viewer.orgId || ownRefsOnly(person.external_refs, viewer.orgId).length) {
+                    mayContact.add(personKey(person.id));
+                }
+            }
+        }
+        for (const referral of data.referrals) {
+            if (referral.receiving_org_id !== viewer.orgId || referral.referring_org_id === viewer.orgId ||
+                !['accepted', 'completed'].includes(referral.status || ''))
+                continue;
+            if (referral.subject_person_id)
+                mayContact.add(personKey(referral.subject_person_id));
+            if (referral.subject_org_id)
+                mayContact.add(orgKey(referral.subject_org_id));
+        }
+    }
     const ownSubjects = isEntrepreneur ? subjectKeysForEntrepreneur(viewer.personId, data) : new Set();
     const touches = (subjects, set) => subjects.some((key) => set.has(key));
     /** Tier for a record another organization wrote about `subjects`. */
@@ -345,11 +363,9 @@ const buildNetworkView = (viewer, data) => {
             visibility = 'directory';
         if (!visibility)
             continue;
-        const base = visibility === 'directory'
+        const base = visibility === 'directory' || (visibility === 'works_with' && !mayContact.has(personKey(person.id)))
             ? pick(person, PERSON_DIRECTORY_FIELDS)
             : pick(person, PERSON_CORE_FIELDS);
-        if (visibility === 'works_with' && !mayContact.has(personKey(person.id)))
-            delete base.email;
         people.push({
             ...base,
             external_refs: visibility === 'self' ? person.external_refs || [] : ownRefsOnly(person.external_refs, viewer.orgId),
@@ -378,7 +394,8 @@ const buildNetworkView = (viewer, data) => {
             visibility = 'directory';
         if (!visibility)
             continue;
-        const base = visibility === 'directory' ? pick(org, ORG_DIRECTORY_FIELDS) : without(org, ['api_keys', 'webhooks']);
+        const hideContact = visibility === 'works_with' && !mayContact.has(orgKey(org.id)) && !ownRefsOnly(org.external_refs, viewer.orgId).length && !(org.managed_by_ids || []).includes(viewer.orgId || '');
+        const base = visibility === 'directory' || hideContact ? pick(org, ORG_DIRECTORY_FIELDS) : without(org, ['api_keys', 'webhooks']);
         const detailAccess = visibility === 'own' || visibility === 'support_org'
             || (visibility === 'works_with' && hasDetailConsent([orgKey(org.id)], viewer.orgId, eco, data, expand));
         organizations.push({

@@ -437,3 +437,24 @@ describe('founder <-> venture linkage', () => {
     assert.equal(find(view.people, 'person_grace')?._visibility, 'works_with');
   });
 });
+
+describe('directory outreach boundaries', () => {
+  it('writing a meeting, participation or outgoing introduction cannot reveal an address', () => {
+    const data = baseData();
+    data.organizations.find(o => o.id === 'org_sam_co')!.email = 'sales@example.com';
+    data.interactions.push({ ...data.interactions[0], organization_id: 'org_sam_co', subject_person_id: 'person_sam' });
+    data.participations.push({ ...data.participations[0], recipient_person_id: 'person_sam' });
+    data.referrals.push({ ...data.referrals[0], subject_person_id: 'person_sam', subject_org_id: 'org_sam_co' });
+    const view = buildNetworkView(staff('org_mh', 'staff_mh'), data);
+    assert.equal(find(view.people, 'person_sam')!.email, undefined);
+    assert.equal(find(view.organizations, 'org_sam_co')!.email, undefined);
+  });
+
+  it('acceptance covers the named founder only', () => {
+    const data = baseData();
+    data.people[1].organization_id = 'org_grace_co';
+    const view = buildNetworkView(staff('org_ef', 'staff_ef'), data);
+    assert.equal(find(view.people, 'person_grace')!.email, 'grace@example.com');
+    assert.equal(find(view.people, 'person_sam')!.email, undefined);
+  });
+});

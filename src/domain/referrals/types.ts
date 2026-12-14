@@ -17,6 +17,8 @@ export interface Referral {
   notes: string; // The "Intro" note
   intake_type?: ReferralIntakeType;
   response_notes?: string; // Notes from the receiver
+  introduction_contact?: { email: string | null; phone: string | null };
+  entrepreneur_agreed?: boolean;
   intro_email_sent?: boolean; // New: Automatic email
   source?: 'manual_ui' | 'bcc_intake' | 'api' | null; // Added: Origin tracking
   

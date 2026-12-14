@@ -1,3 +1,5 @@
+import { recordAccess, blocked } from '../trust';
+import { mailbox } from '../outreach';
 /**
  * getNetworkView — the redacting read path.
  *
@@ -173,6 +175,40 @@ export const getNetworkView = onRequest({ invoker: 'public' }, async (req, res) 
 
   const data = await loadNetworkData(db, ecosystemId);
   const view = buildNetworkView(viewer, data);
+  // Contact fields supplied on the formal introduction stay off the
+  // shared referral document, including its notes and webhook payloads.
+  if (viewer.orgId && viewer.orgHasSigned && ['eso_admin', 'eso_staff', 'eso_coach'].includes(viewer.role)) {
+    const accepted = view.referrals.filter(r => r._access === 'full' && r.receiving_org_id === viewer.orgId &&
+      r.entrepreneur_agreed === true && ['accepted', 'completed'].includes(r.status || ''));
+    if (accepted.length) {
+      const contacts = await db.getAll(...accepted.map(r => db.collection('referral_contacts').doc(r.id)));
+      contacts.forEach((doc, i) => {
+        if (doc.exists && doc.get('receiving_org_id') === viewer.orgId && doc.get('ecosystem_id') === ecosystemId) {
+          Object.assign(accepted[i], { introduction_contact: { email: doc.get('email'), phone: doc.get('phone') } });
+        }
+      });
+    }
+    const recipients = view.people.filter(p => p.email && p._visibility === 'works_with');
+    const emails = new Set(recipients.map(p => p.email!));
+    for (const r of accepted) if ((r as any).introduction_contact?.email) emails.add((r as any).introduction_contact.email);
+    const hidden = new Set<string>();
+    if (emails.size) {
+      const prefs = await db.getAll(...Array.from(emails, email => db.collection('outreach_preferences').doc(mailbox(email))));
+      for (const doc of prefs) if (blocked(doc.data(), viewer.orgId)) hidden.add(doc.id);
+    }
+    const disclosed: string[] = [];
+    for (const p of recipients) {
+      if (hidden.has(mailbox(p.email!))) delete p.email;
+      else disclosed.push(p.id);
+    }
+    for (const r of accepted) {
+      const contact = (r as any).introduction_contact;
+      if (!contact) continue;
+      if (contact.email && hidden.has(mailbox(contact.email))) delete (r as any).introduction_contact;
+      else if (r.subject_person_id) disclosed.push(r.subject_person_id);
+    }
+    await recordAccess(db, viewer.orgId, ecosystemId, disclosed, 'Partner network view');
+  }
   res.json({
     ok: true,
     viewer: { role: viewer.role, org_id: viewer.orgId, ecosystem_id: viewer.ecosystemId, org_has_signed: viewer.orgHasSigned !== false },

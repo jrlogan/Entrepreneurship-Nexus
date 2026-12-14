@@ -58,7 +58,7 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
     contactPhone: prefill.contactPhone || '',
     receivingOrgId: prefill.receivingOrgId || '',
     notes: prefill.notes || '',
-    allowIntroContact: true,
+    allowIntroContact: false,
   });
 
   const [orgSearchResults, setOrgSearchResults] = useState<Organization[]>([]);
@@ -135,7 +135,7 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
 
     setIsSubmitting(true);
     try {
-      const result = await callHttpFunction<Record<string, unknown>, { referral_id: string; subject_org_name: string }>('submitReferralForm', {
+      const result = await callHttpFunction<Record<string, unknown>, { status: string; referral_id: string; subject_org_name: string }>('submitReferralForm', {
         venture_name: form.ventureName.trim(),
         subject_org_id: form.subjectOrgId || null,
         receiving_org_id: form.receivingOrgId,
@@ -150,8 +150,12 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
       });
 
       const orgName = result.subject_org_name || form.ventureName;
-      setSuccess(`Referral submitted for ${orgName}. The receiving organization will be notified.`);
-      onReferralCreated?.(result.referral_id);
+      if (result.status === 'awaiting_founder') {
+        setSuccess(`Waiting for founder approval for ${orgName}. The partner will only receive this introduction if approved within seven days.`);
+      } else {
+        setSuccess(`Referral submitted for ${orgName}. The receiving organization will be notified.`);
+        onReferralCreated?.(result.referral_id);
+      }
 
       // Reset form (keep receiving org for quick multi-submit)
       setForm((f) => ({
@@ -165,7 +169,7 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
         contactPhone: '',
         receivingOrgId: f.receivingOrgId,
         notes: '',
-        allowIntroContact: true,
+        allowIntroContact: false,
       }));
     } catch (err: any) {
       setError(err?.message || 'Failed to submit referral. Please try again.');
@@ -377,7 +381,7 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
               className="mt-0.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
             />
             <span className="text-sm text-gray-700">
-              The receiving org may contact the entrepreneur directly to introduce themselves.
+              I confirm the entrepreneur agreed to this introduction and follow-up about the requested help. This does not authorize marketing.
             </span>
           </label>
         </div>
@@ -393,7 +397,7 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
               <select
                 className={FORM_SELECT_CLASS}
                 value={form.receivingOrgId}
-                onChange={(e) => setForm((f) => ({ ...f, receivingOrgId: e.target.value }))}
+                onChange={(e) => setForm((f) => ({ ...f, allowIntroContact: false, receivingOrgId: e.target.value }))}
                 required
               >
                 <option value="">Select organization…</option>
@@ -418,7 +422,7 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
         <div className="flex items-center gap-3 pt-2 border-t border-gray-100">
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || !form.allowIntroContact}
             className="px-5 py-2.5 rounded-lg bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {isSubmitting ? 'Submitting…' : 'Submit Referral'}

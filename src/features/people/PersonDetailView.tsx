@@ -226,8 +226,8 @@ export const PersonDetailView = ({
     onRefresh?.();
   };
 
-  const handleReferralSave = (referral: Partial<Referral>) => {
-    repos.referrals.add({
+  const handleReferralSave = async (referral: Partial<Referral>) => {
+    await repos.referrals.add({
       id: `ref_${Date.now()}`,
       ...referral
     } as Referral);

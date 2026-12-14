@@ -33,8 +33,13 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.partnerCreateReferral = exports.partnerUpsertParticipation = exports.oidcLinkAccount = exports.oidcExchangeToken = exports.oidcGetProvider = exports.oidcGetProviders = exports.partnerRegisterOidcProvider = exports.partnerCreateConsentLink = exports.getConsentSession = exports.getConsentTerms = exports.consentAccept = exports.onReferralWrittenDeliverWebhooks = exports.onInteractionCreatedDeliverWebhooks = exports.partnerRegisterWebhook = exports.partnerGetPerson = exports.partnerUpsertOrganization = exports.partnerUpsertPerson = exports.onPersonCreatedNotifyConsent = exports.getNetworkStats = exports.getNetworkView = exports.previewQueuedNotices = exports.sendQueuedNotices = exports.postmarkInboundWebhook = exports.processInboundEmail = exports.provisionDemoAgency = exports.seedLocalReferenceData = exports.rejectAccountRequest = exports.pushInteraction = exports.sendReferralDecisionEmail = exports.sendReferralReminder = exports.listParticipations = exports.upsertParticipation = exports.approveAccountRequest = exports.updatePersonRole = exports.revokeInvite = exports.resendInvite = exports.applyPendingInvite = exports.acceptInvite = exports.getInviteSummary = exports.listInvites = exports.createInvite = exports.bootstrapPlatformAdmin = exports.completeSelfSignup = exports.createTestAccount = exports.resolveOrganization = exports.resolvePerson = exports.rejectInboundMessage = exports.approveInboundMessage = exports.syncPersonEcosystemIds = exports.secretsMatch = void 0;
-exports.syncPersonEcosystems = exports.submitReferralForm = exports.getEmailLog = exports.recordOnboardingAcknowledgment = exports.managerConsentOverride = exports.consentEmailAction = exports.requestConsentAccess = exports.requestDataRemoval = exports.getMyNoticeHistory = exports.claimOrganization = exports.generatePartnerApiKey = exports.referralEmailAction = exports.unmergeRecords = exports.mergeRecords = exports.partnerLogActivity = exports.partnerListReferrals = exports.partnerUpdateReferral = void 0;
+exports.partnerUpsertParticipation = exports.oidcLinkAccount = exports.oidcExchangeToken = exports.oidcGetProvider = exports.oidcGetProviders = exports.partnerRegisterOidcProvider = exports.partnerCreateConsentLink = exports.getConsentSession = exports.getConsentTerms = exports.consentAccept = exports.onReferralWrittenDeliverWebhooks = exports.onInteractionCreatedDeliverWebhooks = exports.partnerRegisterWebhook = exports.partnerGetPerson = exports.partnerUpsertOrganization = exports.partnerUpsertPerson = exports.onPersonCreatedNotifyConsent = exports.getNetworkStats = exports.getNetworkView = exports.previewQueuedNotices = exports.sendQueuedNotices = exports.postmarkInboundWebhook = exports.processInboundEmail = exports.provisionDemoAgency = exports.seedLocalReferenceData = exports.rejectAccountRequest = exports.pushInteraction = exports.sendReferralDecisionEmail = exports.sendReferralReminder = exports.listParticipations = exports.upsertParticipation = exports.approveAccountRequest = exports.updatePersonRole = exports.revokeInvite = exports.resendInvite = exports.applyPendingInvite = exports.acceptInvite = exports.getInviteSummary = exports.listInvites = exports.createInvite = exports.bootstrapPlatformAdmin = exports.completeSelfSignup = exports.createTestAccount = exports.resolveOrganization = exports.resolvePerson = exports.rejectInboundMessage = exports.approveInboundMessage = exports.syncPersonEcosystemIds = exports.stopOutreach = exports.secretsMatch = void 0;
+exports.trustCenter = exports.reviewIntroduction = exports.requestFounderApproval = exports.manageOutreach = exports.syncPersonEcosystems = exports.submitReferralForm = exports.getEmailLog = exports.recordOnboardingAcknowledgment = exports.managerConsentOverride = exports.consentEmailAction = exports.requestConsentAccess = exports.requestDataRemoval = exports.getMyNoticeHistory = exports.claimOrganization = exports.generatePartnerApiKey = exports.referralEmailAction = exports.unmergeRecords = exports.mergeRecords = exports.partnerLogActivity = exports.partnerListReferrals = exports.partnerUpdateReferral = exports.partnerCreateReferral = void 0;
+const firestore_1 = require("firebase-admin/firestore");
+const trust_1 = require("./trust");
+const outreach_1 = require("./outreach");
+const networkView_1 = require("./privacy/networkView");
+const firestore_2 = require("firebase-functions/v2/firestore");
 const crypto_1 = require("crypto");
 // Constant-time secret comparison; hashing first equalizes lengths so
 // timingSafeEqual never throws and length is not observable.
@@ -46,10 +51,13 @@ const secretsMatch = (provided, expected) => {
 exports.secretsMatch = secretsMatch;
 const admin = __importStar(require("firebase-admin"));
 const https_1 = require("firebase-functions/v2/https");
-const firestore_1 = require("firebase-functions/v2/firestore");
+const firestore_3 = require("firebase-functions/v2/firestore");
 const orgSignatures_1 = require("./agreements/orgSignatures");
 const environment_1 = require("./apiKeys/environment");
 const urlGuard_1 = require("./urlGuard");
+const outreach_2 = require("./outreach");
+var outreach_3 = require("./outreach");
+Object.defineProperty(exports, "stopOutreach", { enumerable: true, get: function () { return outreach_3.stopOutreach; } });
 const rateLimit_1 = require("./rateLimit");
 const emailParsing_1 = require("./emailParsing");
 admin.initializeApp();
@@ -671,8 +679,8 @@ const sendNotice = async (type, toEmail, payload, options) => {
         const sendResult = await sendPostmarkEmail(notice);
         await docRef.set({
             ...notice,
-            status: 'sent',
-            sent_at: now,
+            status: sendResult && 'suppressed' in sendResult ? 'suppressed' : 'sent',
+            sent_at: sendResult && 'suppressed' in sendResult ? null : now,
             provider: 'postmark',
             provider_message_id: sendResult?.MessageID || null,
         });
@@ -988,6 +996,12 @@ const renderNoticeContent = (notice) => {
                 ctaButton('Accept Invitation', inviteUrl),
             ].join('')),
         };
+    }
+    if (notice.type === 'introduction_request') {
+        const url = notice.payload.url;
+        const message = 'A partner has requested an introduction. Review the details within seven days. You can decline or ignore this request.';
+        return { subject: 'Review a Nexus introduction', textBody: message + '\n' + url,
+            htmlBody: wrap(emailP(message) + ctaButton('Review introduction', url)) };
     }
     if (notice.type === 'referral_follow_up') {
         const receivingOrgName = notice.payload?.receiving_org_name || 'a partner organization';
@@ -1406,7 +1420,30 @@ const sendPostmarkEmail = async (notice) => {
     if (!config.serverToken || !config.fromEmail) {
         throw new Error('Postmark outbound configuration is incomplete');
     }
+    if (!(0, outreach_2.singleAddress)(notice.to_email))
+        throw new Error('A single recipient is required');
     const content = renderNoticeContent(notice);
+    if (outreach_2.optionalTypes.has(notice.type)) {
+        const base = getRequiredEnv('FUNCTIONS_BASE_URL');
+        if (!base)
+            throw new Error('FUNCTIONS_BASE_URL is required for email preferences');
+        const org = notice.payload?.sending_org_id || notice.payload?.organization_id || 'network';
+        const token = await (0, outreach_2.reserveMail)(db, notice.to_email, org, notice.type);
+        if (!token)
+            return { suppressed: true, MessageID: null };
+        const url = base.replace(/\/$/, '') + '/stopOutreach?token=' + token;
+        // Render partner-supplied names and messages as text. A sender must
+        // not be able to hide or replace the network's report link with HTML.
+        const payload = Object.fromEntries(Object.entries(notice.payload || {}).map(([key, value]) => [
+            key, typeof value === 'string' ? value.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;') : value,
+        ]));
+        content.htmlBody = renderNoticeContent({ ...notice, payload }).htmlBody;
+        const label = 'Stop optional Nexus emails or report unwanted outreach';
+        content.textBody += '\n\n' + label + ' — ' + url;
+        const footer = '<p><a href="' + url + '">' + label + '</a></p>';
+        content.htmlBody = content.htmlBody.includes('</body>') ? content.htmlBody.replace('</body>', footer + '</body>') : content.htmlBody + footer;
+    }
     const toEmail = config.safeModeRedirect || notice.to_email;
     const subject = config.safeModeRedirect
         ? `[REDIRECTED to ${notice.to_email}] ${content.subject}`
@@ -1502,7 +1539,7 @@ const createReferralFromInboundMessage = async (args) => {
     }
     const referralNote = (0, emailParsing_1.extractReferralNote)(message.text_body);
     const referralRef = db.collection('referrals').doc();
-    await referralRef.set({
+    const routing = await (0, trust_1.routeReferral)(db, {
         id: referralRef.id,
         ecosystem_id: ecosystemId || null,
         referring_org_id: referringOrgId || null,
@@ -1521,6 +1558,9 @@ const createReferralFromInboundMessage = async (args) => {
         incorporation_status: parseResult.incorporation_status || null,
         created_at: now,
     });
+    if (routing !== 'pending')
+        return { referralId: routing === 'unavailable' ? null : referralRef.id,
+            personId: person.id, organizationId: organization?.id || null };
     const receivingOrganization = await db.collection('organizations').doc(receivingOrgId).get();
     const receivingOrgIntakePrefs = receivingOrganization?.get('referral_intake_prefs') || {};
     const suppressEntrepreneurIntro = !!receivingOrgIntakePrefs.suppress_entrepreneur_intro;
@@ -1532,6 +1572,7 @@ const createReferralFromInboundMessage = async (args) => {
     const introContactPermission = parseResult.intro_contact_permission || 'unknown';
     if (!suppressEntrepreneurIntro && introContactPermission !== 'not_confirmed') {
         await sendNotice('referral_follow_up', personEmail, {
+            sending_org_id: referringOrgId || 'network',
             inbound_message_id: message.id,
             referral_id: referralRef.id,
             receiving_org_name: receivingOrganization?.get('name') || null,
@@ -2362,6 +2403,7 @@ exports.createInvite = (0, https_1.onRequest)({ invoker: 'public' }, async (req,
     });
     const inviteUrl = `${getAppBaseUrl()}?invite=${token}`;
     await sendNotice('access_invite', email, {
+        sending_org_id: manager.person.get('organization_id') || organizationId || 'network',
         invite_id: inviteRef.id,
         invite_url: inviteUrl,
         invited_role: invitedRole,
@@ -2785,6 +2827,7 @@ exports.resendInvite = (0, https_1.onRequest)({ invoker: 'public' }, async (req,
     }, { merge: true });
     const inviteUrl = `${getAppBaseUrl()}?invite=${nextToken}`;
     await sendNotice('access_invite', invite.email, {
+        sending_org_id: manager.person.get('organization_id') || invite.organization_id || 'network',
         invite_id: invite.id,
         invite_url: inviteUrl,
         invited_role: invite.invited_role,
@@ -3219,6 +3262,7 @@ exports.sendReferralReminder = (0, https_1.onRequest)({ invoker: 'public' }, asy
         subject_label: referralLabel,
         manage_url: manageUrl,
         sender_name: senderName,
+        sending_org_id: referringOrgId,
         custom_message: message,
     };
     const sendResult = await sendPostmarkEmail({
@@ -3227,6 +3271,10 @@ exports.sendReferralReminder = (0, https_1.onRequest)({ invoker: 'public' }, asy
         to_email: recipientEmail,
         payload,
     });
+    if (sendResult && 'suppressed' in sendResult) {
+        res.status(429).json({ error: 'Email withheld by communication preferences or sending limits. Do not resend.' });
+        return;
+    }
     await logAudit(mode === 'follow_up' ? 'referral_follow_up_sent' : 'referral_reminder_sent', auth.uid, {
         referral_id: referralId,
         to_email: recipientEmail,
@@ -3277,6 +3325,10 @@ exports.sendReferralDecisionEmail = (0, https_1.onRequest)({ invoker: 'public' }
         membership.ecosystem_id === referralEcosystemId);
     if (!isPlatformAdmin && !isReceiverScoped) {
         res.status(403).json({ error: 'Only the receiving organization can send referral decision emails' });
+        return;
+    }
+    if (referral.status !== (decision === 'accepted' ? 'accepted' : 'rejected')) {
+        res.status(409).json({ error: 'Save the matching referral decision before emailing.' });
         return;
     }
     const [receivingOrgDoc, referringOrgDoc, subjectPersonDoc, ecosystemDoc] = await Promise.all([
@@ -3332,6 +3384,7 @@ exports.sendReferralDecisionEmail = (0, https_1.onRequest)({ invoker: 'public' }
             to_email: recipient.to_email,
             payload: {
                 decision,
+                sending_org_id: receivingOrgId,
                 recipient_kind: recipient.recipient_kind,
                 receiving_org_name: receivingOrgName,
                 referring_org_name: referringOrgName,
@@ -3344,7 +3397,7 @@ exports.sendReferralDecisionEmail = (0, https_1.onRequest)({ invoker: 'public' }
             },
         });
         return {
-            to_email: recipient.to_email,
+            sent: !(sendResult && 'suppressed' in sendResult),
             recipient_kind: recipient.recipient_kind,
             provider_message_id: sendResult?.MessageID || null,
         };
@@ -3353,7 +3406,7 @@ exports.sendReferralDecisionEmail = (0, https_1.onRequest)({ invoker: 'public' }
         referral_id: referralId,
         results,
     });
-    res.json({ ok: true, results });
+    res.json({ ok: true, sent: results.every(row => row.sent) });
 });
 exports.pushInteraction = (0, https_1.onRequest)({ invoker: 'public' }, async (req, res) => {
     if (handlePreflight(req, res)) {
@@ -3586,7 +3639,7 @@ exports.seedLocalReferenceData = (0, https_1.onRequest)({ invoker: 'public' }, a
             industry_tags: ['marine', 'manufacturing'],
         },
         external_refs: [],
-        managed_by_ids: [],
+        managed_by_ids: ['org_ct_innovations'],
         operational_visibility: 'restricted',
         authorized_eso_ids: [],
         ecosystem_ids: ['eco_new_haven'],
@@ -3917,7 +3970,14 @@ exports.sendQueuedNotices = (0, https_1.onRequest)({ invoker: 'public' }, async 
     for (const doc of docs) {
         const notice = doc.data();
         try {
+            if (notice.status === 'suppressed' || notice.status === 'sent')
+                continue;
             const sendResult = await sendPostmarkEmail(notice);
+            if (sendResult && 'suppressed' in sendResult) {
+                await doc.ref.update({ status: 'suppressed', last_error: null });
+                results.push({ notice_id: doc.id, status: 'suppressed' });
+                continue;
+            }
             await doc.ref.set({
                 status: 'sent',
                 sent_at: new Date().toISOString(),
@@ -3980,9 +4040,9 @@ exports.previewQueuedNotices = (0, https_1.onRequest)({ invoker: 'public' }, asy
     });
 });
 // ─── Network view — the redacting read path (see privacy/policy.ts) ──────────
-var networkView_1 = require("./privacy/networkView");
-Object.defineProperty(exports, "getNetworkView", { enumerable: true, get: function () { return networkView_1.getNetworkView; } });
-Object.defineProperty(exports, "getNetworkStats", { enumerable: true, get: function () { return networkView_1.getNetworkStats; } });
+var networkView_2 = require("./privacy/networkView");
+Object.defineProperty(exports, "getNetworkView", { enumerable: true, get: function () { return networkView_2.getNetworkView; } });
+Object.defineProperty(exports, "getNetworkStats", { enumerable: true, get: function () { return networkView_2.getNetworkStats; } });
 // ─── Consent notice for people staff add by hand (no partner system needed) ──
 var notifyOnCreate_1 = require("./consent/notifyOnCreate");
 Object.defineProperty(exports, "onPersonCreatedNotifyConsent", { enumerable: true, get: function () { return notifyOnCreate_1.onPersonCreatedNotifyConsent; } });
@@ -4588,6 +4648,7 @@ exports.requestConsentAccess = (0, https_1.onRequest)({ invoker: 'public' }, asy
                 continue;
             notifiedEmails.add(email);
             await sendNotice('consent_access_request', email, {
+                sending_org_id: requestingEsoId,
                 company_name: companyName,
                 requesting_eso_name: esoName,
                 request_message: request_message || null,
@@ -4998,29 +5059,37 @@ exports.submitReferralForm = (0, https_1.onRequest)({ invoker: 'public' }, async
         return;
     }
     // Look up person by auth UID
-    const personSnaps = await db.collection('people').where('auth_uid', '==', uid).limit(1).get();
-    if (personSnaps.empty) {
+    const staffDoc = await db.collection('people').doc(uid).get();
+    if (!staffDoc.exists) {
         res.status(404).json({ error: 'Person record not found' });
         return;
     }
-    const personDoc = personSnaps.docs[0];
-    const person = personDoc.data();
-    const referringPersonId = personDoc.id;
-    const referringOrgId = person.primary_organization_id || person.organization_id || null;
+    const person = staffDoc.data();
+    const referringPersonId = uid;
+    const referringOrgId = req.body.referring_org_id || person.primary_organization_id || person.organization_id || null;
     // Person docs store ecosystem_id (primary_ecosystem_id was never written
     // anywhere — referrals created here used to get ecosystem_id: '' and were
     // invisible to every ecosystem-scoped query).
-    let ecosystemId = person.ecosystem_id || person.primary_ecosystem_id || '';
+    let ecosystemId = req.body.ecosystem_id || person.ecosystem_id || person.primary_ecosystem_id || '';
     const { venture_name, subject_org_id, receiving_org_id, venture_stage, support_needs, contact_name, contact_email, contact_phone, website, notes, allow_intro_contact, } = req.body;
     if (!receiving_org_id) {
         res.status(400).json({ error: 'receiving_org_id is required' });
         return;
     }
-    // Last-resort ecosystem fallback: inherit from the receiving org so the
-    // referral is never orphaned from ecosystem-scoped queries.
-    if (!ecosystemId) {
-        const receivingSnap = await db.collection('organizations').doc(receiving_org_id).get();
-        ecosystemId = receivingSnap.get('ecosystem_ids')?.[0] || '';
+    if (allow_intro_contact !== true || receiving_org_id === referringOrgId) {
+        res.status(400).json({ error: 'Confirm permission for an introduction to another organization.' });
+        return;
+    }
+    if (!referringOrgId || !(await getActiveMembershipsForPerson(referringPersonId)).some(m => m.organization_id === referringOrgId && m.ecosystem_id === ecosystemId &&
+        ['eso_admin', 'eso_staff', 'eso_coach'].includes(m.system_role))) {
+        res.status(403).json({ error: 'An active staff membership is required.' });
+        return;
+    }
+    const sender = await db.collection('organizations').doc(referringOrgId).get();
+    const receiver = await db.collection('organizations').doc(receiving_org_id).get();
+    if (sender.get('membership_tier') === 'referral_partner' || !receiver.get('ecosystem_ids')?.includes(ecosystemId)) {
+        res.status(403).json({ error: 'Check partner access and network membership.' });
+        return;
     }
     // Resolve or upsert the subject org
     let finalSubjectOrgId = subject_org_id || null;
@@ -5048,11 +5117,9 @@ exports.submitReferralForm = (0, https_1.onRequest)({ invoker: 'public' }, async
     }
     if (website?.trim())
         noteLines.push(`Website: ${website.trim()}`);
-    const contactParts = [contact_name, contact_email, contact_phone].filter(Boolean);
+    const contactParts = [contact_name].filter(Boolean);
     if (contactParts.length)
         noteLines.push(`Contact: ${contactParts.join(' · ')}`);
-    if (allow_intro_contact === false)
-        noteLines.push('Note: Do not contact entrepreneur directly without permission.');
     if (notes?.trim()) {
         if (noteLines.length > 0)
             noteLines.push('');
@@ -5070,10 +5137,18 @@ exports.submitReferralForm = (0, https_1.onRequest)({ invoker: 'public' }, async
         if (!subjectSnap.empty)
             subjectPersonId = subjectSnap.docs[0].id;
     }
-    // Create the referral
+    if (req.body.subject_person_id) {
+        const subject = await db.collection('people').doc(req.body.subject_person_id).get();
+        if (!subject.exists || contact_email || !(subject.get('ecosystem_ids')?.includes(ecosystemId) ||
+            subject.get('ecosystem_id') === ecosystemId)) {
+            res.status(400).json({ error: 'Choose a founder in this network.' });
+            return;
+        }
+        subjectPersonId = subject.id;
+    }
     const referralRef = db.collection('referrals').doc();
     const now = new Date().toISOString();
-    await referralRef.set({
+    const status = await (0, trust_1.routeReferral)(db, {
         id: referralRef.id,
         ecosystem_id: ecosystemId,
         referring_org_id: referringOrgId,
@@ -5083,11 +5158,18 @@ exports.submitReferralForm = (0, https_1.onRequest)({ invoker: 'public' }, async
         subject_person_id: subjectPersonId,
         date: now,
         status: 'pending',
+        entrepreneur_agreed: true,
         notes: noteLines.join('\n') || '',
         source: 'manual_ui',
         created_at: now,
         updated_at: now,
-    });
+    }, contact_email || contact_phone ? {
+        email: contact_email || null, phone: contact_phone || null, receiving_org_id, ecosystem_id: ecosystemId,
+    } : undefined);
+    if (status === 'unavailable') {
+        res.status(409).json({ error: 'Introduction unavailable. Check that the founder has an email address.' });
+        return;
+    }
     await logAudit('referral_form_submitted', referringPersonId, {
         referral_id: referralRef.id,
         subject_org_id: finalSubjectOrgId,
@@ -5097,7 +5179,7 @@ exports.submitReferralForm = (0, https_1.onRequest)({ invoker: 'public' }, async
         ok: true,
         referral_id: referralRef.id,
         subject_org_id: finalSubjectOrgId,
-        subject_org_name: finalSubjectOrgName,
+        subject_org_name: finalSubjectOrgName, status,
     });
 });
 // ─── Person ecosystem denormalization trigger ───────────────────────────────
@@ -5109,11 +5191,206 @@ exports.submitReferralForm = (0, https_1.onRequest)({ invoker: 'public' }, async
  * self-signup, role changes, seeds, and manual console edits — stays correct
  * without each call site having to remember.
  */
-exports.syncPersonEcosystems = (0, firestore_1.onDocumentWritten)('person_memberships/{membershipId}', async (event) => {
+exports.syncPersonEcosystems = (0, firestore_3.onDocumentWritten)('person_memberships/{membershipId}', async (event) => {
     const before = event.data?.before?.data();
     const after = event.data?.after?.data();
     const personId = (after?.person_id || before?.person_id);
     if (!personId)
         return;
     await (0, exports.syncPersonEcosystemIds)(personId);
+});
+// A pause applies across every staff account and key for this organization.
+// Only platform admins can make a change that spans networks.
+exports.manageOutreach = (0, https_1.onRequest)({ invoker: 'public' }, async (req, res) => {
+    if (handlePreflight(req, res))
+        return;
+    setCors(res);
+    if (req.method !== 'POST') {
+        res.status(405).send('POST required');
+        return;
+    }
+    const operator = await requirePlatformAdmin(req, res);
+    if (!operator)
+        return;
+    const orgId = req.body?.org_id;
+    const paused = req.body?.paused;
+    if (typeof paused === 'boolean') {
+        if (typeof orgId !== 'string' || !orgId || orgId.includes('/') ||
+            !(await db.collection('organizations').doc(orgId).get()).exists) {
+            res.status(400).json({ error: 'Choose an existing partner.' });
+            return;
+        }
+        const sender = (0, crypto_1.createHash)('sha256').update(orgId).digest('hex');
+        await db.collection('outreach_budgets').doc('optional_from_' + sender)
+            .set({ org_id: orgId, paused, changed_by: operator.uid, changed_at: new Date() }, { merge: true });
+        await logAudit('outreach_permission_changed', operator.uid, { org_id: orgId, paused });
+    }
+    const [blocks, reports] = await Promise.all([
+        db.collection('outreach_budgets').where('paused', '==', true).get(),
+        db.collection('outreach_reports').where('reported_at', '>=', new Date(Date.now() - 30 * 86400000)).get(),
+    ]);
+    const counts = Object.create(null);
+    for (const report of reports.docs) {
+        const id = report.get('org_id');
+        counts[id] = (counts[id] || 0) + 1;
+    }
+    const metrics = Object.create(null);
+    const now = Date.now();
+    const metric = (org) => metrics[org] ??= {
+        received: 0, accepted: 0, pending: 0, overdue: 0, contacts: 0, previous: 0, attempts: 0, waiting: 0,
+    };
+    const eco = req.body?.ecosystem_id;
+    if (typeof eco === 'string' && eco) {
+        const network = (name) => db.collection(name).where('ecosystem_id', '==', eco).get();
+        const [refs, access, requests, budgets] = await Promise.all([
+            network('referrals'), network('profile_access'), network('introduction_requests'),
+            db.collection('outreach_budgets').orderBy(firestore_1.FieldPath.documentId())
+                .startAt('optional_from_').endAt('optional_from_~').get(),
+        ]);
+        for (const doc of refs.docs) {
+            const m = metric(doc.get('receiving_org_id'));
+            m.received++;
+            if (['accepted', 'completed'].includes(doc.get('status')))
+                m.accepted++;
+            if (doc.get('status') === 'pending') {
+                m.pending++;
+                if (Date.parse(doc.get('delivered_at') || doc.get('date')) < now - 7 * trust_1.day)
+                    m.overdue++;
+            }
+        }
+        for (const doc of requests.docs)
+            if (doc.get('expires') > now && doc.get('status') === 'awaiting_founder')
+                metric(doc.get('row.referring_org_id')).waiting++;
+        for (const doc of access.docs) {
+            const age = now - doc.get('at');
+            const m = metric(doc.get('org_id'));
+            if (age < 7 * trust_1.day)
+                m.contacts++;
+            else if (age < 14 * trust_1.day)
+                m.previous++;
+        }
+        for (const doc of budgets.docs)
+            metric(doc.get('org_id')).attempts =
+                (doc.get('attempts') || []).filter((a) => a.at > now - trust_1.day).length;
+    }
+    res.json({ paused: blocks.docs.map(d => d.get('org_id')), reports: counts, metrics });
+});
+// Keep the bearer secret out of the admin-readable notice queue.
+exports.requestFounderApproval = (0, firestore_2.onDocumentCreated)('introduction_requests/{id}', async (event) => {
+    const snap = event.data;
+    if (!snap || snap.get('status') !== 'awaiting_founder')
+        return;
+    const token = (0, crypto_1.randomBytes)(32).toString('hex');
+    const base = getRequiredEnv('FUNCTIONS_BASE_URL');
+    if (!base || !getPostmarkConfig().serverToken)
+        return;
+    const claimed = await db.runTransaction(async (tx) => {
+        const current = await tx.get(snap.ref);
+        if (current.get('digest') || current.get('status') !== 'awaiting_founder')
+            return false;
+        tx.update(snap.ref, { digest: (0, trust_1.hash)(token) });
+        return true;
+    });
+    if (!claimed)
+        return;
+    const url = base.replace(/\/$/, '') + '/reviewIntroduction?id=' + snap.id + '&token=' + token;
+    const result = await sendPostmarkEmail({ type: 'introduction_request', to_email: snap.get('email'),
+        payload: { url, sending_org_id: snap.get('row.referring_org_id') || 'network' } });
+    await snap.ref.update({ notification: result && 'suppressed' in result && result.suppressed ? 'suppressed' : 'sent' });
+});
+exports.reviewIntroduction = (0, https_1.onRequest)({ invoker: 'public' }, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Referrer-Policy', 'no-referrer');
+    res.set('Content-Security-Policy', "default-src 'none'; form-action 'self'; frame-ancestors 'none'");
+    const id = String(req.query.id || '');
+    const token = String(req.query.token || '');
+    if (!/^[a-zA-Z0-9]{20}$/.test(id) || !/^[a-f0-9]{64}$/.test(token)) {
+        res.status(400).send('Invalid link.');
+        return;
+    }
+    if (req.method === 'GET') {
+        const d = (await db.collection('introduction_requests').doc(id).get()).data();
+        if (d && d.digest === (0, trust_1.hash)(token) && d.status === 'awaiting_founder' && d.expires > Date.now()) {
+            const escape = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            res.type('html').send(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Nexus introduction</title><main><h1>Allow an introduction to ${escape(d.recipient)}?</h1>
+        <p>This shares your name, venture and the following note. The partner can receive your contact details after accepting. Marketing is prohibited.</p>
+        <blockquote>${escape(d.row.notes || 'No note supplied')}</blockquote>
+        <form method="post"><button name="choice" value="approve">Allow once</button>
+        <button name="choice" value="decline">Decline</button></form></main>`);
+            return;
+        }
+    }
+    else if (req.method === 'POST' && ['approve', 'decline'].includes(req.body?.choice) &&
+        await (0, trust_1.decide)(db, id, req.body.choice === 'approve', { token })) {
+        res.send(req.body.choice === 'approve' ? 'Introduction approved.' : 'Introduction declined.');
+        return;
+    }
+    res.status(410).send('This request has expired or is no longer available.');
+});
+exports.trustCenter = (0, https_1.onRequest)({ invoker: 'public' }, async (req, res) => {
+    if (handlePreflight(req, res))
+        return;
+    setCors(res);
+    if (req.method !== 'POST') {
+        res.status(405).end();
+        return;
+    }
+    const auth = await requireUserAuth(req, res);
+    if (!auth)
+        return;
+    const { ecosystem_id: eco, action, id } = req.body;
+    if (typeof eco !== 'string' || !eco || !await (0, networkView_1.resolveViewer)(db, auth.uid, eco)) {
+        res.status(403).json({ error: 'Network membership required' });
+        return;
+    }
+    const email = auth.person.get('email');
+    const identity = await admin.auth().getUser(auth.uid);
+    const verified = email && identity.emailVerified && (0, outreach_1.mailbox)(identity.email || '') === (0, outreach_1.mailbox)(email);
+    if (!verified) {
+        if (action) {
+            res.status(403).json({ error: 'Verify your account email first.' });
+            return;
+        }
+        res.json({ verified: false, blocked: [], requests: [], history: [] });
+        return;
+    }
+    const prefs = db.collection('outreach_preferences').doc((0, outreach_1.mailbox)(email));
+    if (action) {
+        if (typeof id !== 'string' || !id || id.includes('/')) {
+            res.status(400).end();
+            return;
+        }
+        if (action === 'approve' || action === 'decline') {
+            if (!await (0, trust_1.decide)(db, id, action === 'approve', { uid: auth.uid, ecosystem: eco })) {
+                res.status(409).json({ error: 'Request unavailable. Check your blocks or refresh.' });
+                return;
+            }
+        }
+        else {
+            const org = await db.collection('organizations').doc(id).get();
+            if (!org.get('ecosystem_ids')?.includes(eco) || !org.get('roles')?.includes('eso') ||
+                !['block', 'restore', 'report'].includes(action)) {
+                res.status(403).end();
+                return;
+            }
+            const batch = db.batch();
+            batch.set(prefs, { blocked: action === 'restore' ? firestore_1.FieldValue.arrayRemove(id) : firestore_1.FieldValue.arrayUnion(id) }, { merge: true });
+            if (action === 'report')
+                batch.set(db.collection('outreach_reports').doc((0, trust_1.hash)(prefs.id + ':' + id)), {
+                    org_id: id, reported_at: new Date(), status: 'open', type: 'trust_center',
+                });
+            await batch.commit();
+        }
+    }
+    const mine = (collection) => db.collection(collection).where('person_id', '==', auth.uid).get();
+    const [requests, history, settings] = await Promise.all([mine('introduction_requests'), mine('profile_access'), prefs.get()]);
+    res.json({ verified: !!verified, blocked: settings?.get('blocked') || [],
+        requests: requests.docs.filter(d => d.get('ecosystem_id') === eco).map(d => ({
+            id: d.id, recipient: d.get('recipient'), notes: d.get('row.notes'), expires: d.get('expires'),
+            status: d.get('expires') <= Date.now() ? 'expired' : d.get('status'),
+        })),
+        history: history.docs.filter(d => d.get('ecosystem_id') === eco && d.get('at') > Date.now() - 30 * trust_1.day)
+            .map(d => ({ org: d.get('org_id'), at: d.get('at'), via: d.get('via') })).sort((a, b) => b.at - a.at),
+    });
 });

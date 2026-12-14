@@ -164,11 +164,12 @@ see your IDs, and you never see theirs.
   consent already on file stands, but nothing new was recorded — the network asks
   the entrepreneur directly. Show them the current terms next time they are on your
   site and resend; do not resend with a guessed hash.
-- If you send no \`consent\`, the network emails the entrepreneur the consent notice
-  itself, with a link to make their choices — automatically, and you cannot switch
-  it off. Nobody is added to the network without being told. The response says
-  whether that happened (\`consent_notice_sent\`). Each partner that adds them
-  triggers one notice naming that partner; you never trigger a second one.
+- If a sync returns \`409 email_change_requires_review\`, ask the network operator
+  to verify the address. Keep the same identifier and wait for the correction.
+- Without consent the network attempts a notice. \`consent_notice_sent\` reports
+  whether a notice was sent on this call. A false value can mean no notice was
+  needed, delivery failed or a limit applied. Do not send your own reminder.
+  Failed sends can retry on a later sync, once per day for up to three attempts.
 
 To read a person back: \`GET ${B}/partnerGetPerson?source=SOURCE&id=12345&ecosystem_id=${input.ecosystemId}\`
 (returns your own refs and their consent state in this network).
@@ -287,15 +288,19 @@ the consent code.
 }
 \`\`\`
 
-The notes are the introduction — only ${input.orgName} and the receiving partner see them.
+Write the note for the entrepreneur and receiving partner. Leave contact details out.
+For a for-profit or referral-only recipient, a successful submission can return
+\`awaiting_founder\`. The founder has seven days to approve. Until approval there
+is no partner referral or webhook. Keep the original external reference on retries.
+Do not resubmit a declined or expired request.
 Partner organization IDs are listed on the network's Organizations page.
 
 **Receive referrals** either by webhook (step 6) or by polling:
 \`GET ${B}/partnerListReferrals?ecosystem_id=${input.ecosystemId}&direction=incoming&status=pending\`.
 Each includes the entrepreneur's name and, if you already know them, \`your_external_ref\`.
-Their email arrives once you accept — a pending referral names the person without
-contact details, so nobody in the network can be contacted by an organization that
-has not taken them on.
+Acceptance releases the named person's email for this introduction. Never add
+people to campaigns or pass on their contact details. Stop on request. A pending
+or declined referral grants no new contact access.
 
 **Answer them:** \`POST ${B}/partnerUpdateReferral\` with
 \`{ "referral_id", "status": "accepted" | "rejected" | "completed", "response_notes"?, "outcome"? }\`.

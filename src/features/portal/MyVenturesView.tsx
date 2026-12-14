@@ -1,3 +1,4 @@
+import { TrustCenter } from './TrustCenter';
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { Person, Organization, Interaction, Referral, Service, Ecosystem } from '../../domain/types';
@@ -161,9 +162,9 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
             )
             .filter((org) => {
                 if (!supportSearchTerm) return true;
-                return org.name.toLowerCase().includes(supportSearchTerm)
-                    || org.description.toLowerCase().includes(supportSearchTerm)
-                    || org.classification.industry_tags.some((tag) => tag.toLowerCase().includes(supportSearchTerm));
+                return (org.name || '').toLowerCase().includes(supportSearchTerm)
+                    || (org.description || '').toLowerCase().includes(supportSearchTerm)
+                    || (org.classification?.industry_tags || []).some((tag) => tag.toLowerCase().includes(supportSearchTerm));
             })
             .filter((org) => {
                 if (supportNeedFilter === 'all') return true;
@@ -172,7 +173,7 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
             .sort((left, right) => {
                 const leftManaged = myOrg?.managed_by_ids?.includes(left.id) ? 1 : 0;
                 const rightManaged = myOrg?.managed_by_ids?.includes(right.id) ? 1 : 0;
-                return rightManaged - leftManaged || left.name.localeCompare(right.name);
+                return rightManaged - leftManaged || (left.name || left.id).localeCompare(right.name || right.id);
             });
     }, [organizations, myOrg, supportNeedFilter, supportSearchTerm, viewer.ecosystemId]);
     const incomingAccessRequests = referrals.filter(r => 
@@ -375,6 +376,7 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
                  <Avatar src={person.avatar_url} name={person.first_name} size="lg" className="border-4 border-indigo-800" enlargeable />
             </div>
             
+            <TrustCenter key={person.id + viewer.ecosystemId} ecosystem={viewer.ecosystemId} organizations={organizations} />
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 
                 {/* Main Column */}

@@ -185,10 +185,22 @@ describe('referrals are readable by their two parties', () => {
     await assertFails(getDoc(doc(authed('manager'), 'referrals/ref_a_to_b')));
   });
 
-  it('allows creating a referral from your own org in your own network', async () => {
-    await assertSucceeds(setDoc(doc(authed('staff_a'), 'referrals/ref_new'), {
-      id: 'ref_new', ecosystem_id: ECO_A, referring_org_id: ORG_A, receiving_org_id: ORG_B, subject_org_id: VENTURE, status: 'pending',
+  it('requires staff to route introductions through server approval', async () => {
+    await assertFails(setDoc(doc(authed('staff_a'), 'referrals/ref_new'), {
+      id: 'ref_new', subject_person_id: 'founder', entrepreneur_agreed: true, ecosystem_id: ECO_A, referring_org_id: ORG_A, receiving_org_id: ORG_B, subject_org_id: VENTURE, status: 'pending',
     }));
+  });
+
+  it('requires permission and locks the parties and referral decision', async () => {
+    const a = authed('staff_a');
+    await assertFails(setDoc(doc(a, 'referrals/no_consent'), {
+      ecosystem_id: ECO_A, referring_org_id: ORG_A, receiving_org_id: ORG_B, subject_person_id: 'founder', status: 'pending',
+    }));
+    await assertFails(updateDoc(doc(a, 'referrals/ref_a_to_b'), { status: 'accepted' }));
+    const referral = doc(authed('staff_b'), 'referrals/ref_a_to_b');
+    await assertFails(updateDoc(referral, { subject_person_id: 'other' }));
+    await assertSucceeds(updateDoc(referral, { status: 'accepted' }));
+    await assertFails(updateDoc(referral, { status: 'pending' }));
   });
 
   it('blocks creating a referral into a network you are not in', async () => {

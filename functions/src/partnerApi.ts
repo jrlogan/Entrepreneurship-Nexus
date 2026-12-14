@@ -1,3 +1,5 @@
+import { routeReferral, recordAccess, blocked } from './trust';
+import { mailbox } from './outreach';
 /**
  * Partner API — Cloud Functions for ESO integration (e.g. CiviCRM → Nexus)
  *
@@ -34,6 +36,7 @@
  * buttons on the Nexus frontend without requiring Firebase OIDC configuration.
  */
 
+import { reserveMail, singleAddress } from './outreach';
 import * as admin from 'firebase-admin';
 import { onRequest } from 'firebase-functions/v2/https';
 import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/firestore';
@@ -639,8 +642,8 @@ p{margin:0 0 16px}
  * told. Whenever a partner adds someone without attaching consent it collected
  * itself, the person is emailed the consent notice — and a partner cannot
  * switch that off. Each partner that adds them triggers one notice, naming
- * that partner; the same partner never triggers a second one, and nothing is
- * sent once they have answered.
+ * that partner. A failed attempt may retry on a later sync after a day.
+ * No further notices are sent after success, acceptance or withdrawal.
  *
  * Returns whether a notice went out on this call.
  */
@@ -654,22 +657,28 @@ export const ensureConsentNotice = async (
   orgId: string,
 ): Promise<boolean> => {
   const profileRef = db.collection('network_profiles').doc(personId);
-  const profile = (await profileRef.get()).data() || {};
-  const accepted = Array.isArray(profile.terms_accepted_ecosystems) && profile.terms_accepted_ecosystems.includes(ecosystemId);
-  if (accepted) return false;
-  // Someone who left the network is not asked again by partners' pushes.
-  const withdrawn = Array.isArray(profile.withdrawn_ecosystems) && profile.withdrawn_ecosystems.includes(ecosystemId);
-  if (withdrawn) return false;
-
-  const notices = (profile.consent_notices || {}) as Record<string, { sent_at: string; delivered: boolean }>;
   const key = `${ecosystemId}__${orgId}`;
-  if (notices[key]) return false;
-
+  const now = Date.now();
+  const attempt = await db.runTransaction(async tx => {
+    const profile = (await tx.get(profileRef)).data() || {};
+    if (profile.terms_accepted_ecosystems?.includes(ecosystemId) ||
+        profile.withdrawn_ecosystems?.includes(ecosystemId)) return 0;
+    const prev = profile.consent_notices?.[key];
+    if (prev && (prev.delivered !== false || prev.attempts >= 3 ||
+        Date.parse(prev.attempted_at || prev.sent_at) > now - 86400000)) return 0;
+    const attempts = (prev?.attempts ?? (prev ? 1 : 0)) + 1;
+    tx.set(profileRef, { person_id: personId, consent_notices: {
+      [key]: { attempted_at: new Date(now).toISOString(), attempts, delivered: false, sent_at: null },
+    } }, { merge: true });
+    return attempts;
+  });
+  if (!attempt) return false;
+  if (!await reserveMail(db, email, orgId, 'privacy_notice')) return false;
   const sent = await enqueueConsentEmail(db, personId, firstName, email, ecosystemId, orgId);
-  await profileRef.set({
-    person_id: personId,
-    consent_notices: { ...notices, [key]: { sent_at: new Date().toISOString(), delivered: sent } },
-  }, { merge: true });
+  if (sent) await profileRef.set({ consent_notices: {
+    [key]: { delivered: true, sent_at: new Date().toISOString() },
+  } }, { merge: true });
+  else console.warn('Consent notice undelivered', { personId, ecosystemId, orgId, attempt });
   return sent;
 };
 
@@ -745,6 +754,10 @@ export const partnerUpsertPerson = onRequest({ invoker: 'public' }, async (req, 
   const firstName = (req.body?.first_name || '').toString().trim();
   const lastName = (req.body?.last_name || '').toString().trim();
   const email = normalize(req.body?.email);
+  if (!singleAddress(email)) {
+    res.status(400).json({ error: 'One valid email address is required' });
+    return;
+  }
   const tags: string[] = Array.isArray(req.body?.tags) ? req.body.tags : [];
 
   if (!externalRef?.source || !externalRef?.id) {
@@ -799,13 +812,17 @@ export const partnerUpsertPerson = onRequest({ invoker: 'public' }, async (req, 
   // 1. Try ExternalRef index lookup (O(1))
   const byRef = await findByExternalRef(db, ref, 'person', authContext.organization_id);
   if (byRef) {
+    // A partner sync must never change the shared identity or redirect consent mail.
+    if (normalize(byRef.data.email) !== email) {
+      res.status(409).json({ reason: 'email_change_requires_review', error: 'Ask the network operator to verify this email change before syncing again.' });
+      return;
+    }
     const existingRefs = (byRef.data.external_refs || []) as ExternalRef[];
     const refPresent = existingRefs.some(r => r.source === ref.source && r.id === ref.id);
     await db.collection('people').doc(byRef.id).set(
       {
         first_name: firstName,
         last_name: lastName,
-        email,
         external_refs: refPresent ? existingRefs : [...existingRefs, ref],
         tags: Array.from(new Set([...(byRef.data.tags || []), ...tags])),
         updated_at: now,
@@ -1121,6 +1138,14 @@ export const partnerGetPerson = onRequest({ invoker: 'public' }, async (req, res
     res.status(404).json({ error: 'No person found for the given external reference' });
     return;
   }
+
+  if (found.data.email && blocked((await db.collection('outreach_preferences')
+      .doc(mailbox(found.data.email)).get()).data(), authContext.organization_id)) {
+    res.status(404).json({ error: 'No person found for the given external reference' });
+    return;
+  }
+  if (found.data.email) await recordAccess(db, authContext.organization_id,
+    found.data.ecosystem_id || '', [found.id], 'Partner API');
 
   // Only expose ExternalRefs owned by the calling org — never leak other ESOs' IDs
   const ownedRefs = ((found.data.external_refs || []) as ExternalRef[]).filter(
@@ -1816,6 +1841,7 @@ export const partnerCreateReferral = onRequest({ invoker: 'public' }, async (req
   if (!auth) return;
   if (!(await enforceRateLimit(db, auth.key_id, 'write', res))) return;
 
+  if (!(await requireMemberTier(db, auth, res))) return;
   const orgId = auth.organization_id;
   const ecosystemId = normalize(req.body?.ecosystem_id);
   const receivingOrgId = (req.body?.receiving_org_id || '').toString().trim();
@@ -1845,7 +1871,8 @@ export const partnerCreateReferral = onRequest({ invoker: 'public' }, async (req
   if (ownRef) {
     const existingId = await findOwnRecordByRef(db, 'referral', orgId, ownRef);
     if (existingId) {
-      const existing = await db.collection('referrals').doc(existingId).get();
+      let existing = await db.collection('referrals').doc(existingId).get();
+      if (!existing.exists) existing = await db.collection('introduction_requests').doc(existingId).get();
       res.json({ ok: true, referral_id: existingId, status: existing.get('status'), action: 'existing' });
       return;
     }
@@ -1859,7 +1886,7 @@ export const partnerCreateReferral = onRequest({ invoker: 'public' }, async (req
 
   const ref = db.collection('referrals').doc();
   const now = new Date().toISOString();
-  await ref.set({
+  const status = await routeReferral(db, {
     id: ref.id,
     ecosystem_id: ecosystemId,
     referring_org_id: orgId,
@@ -1877,10 +1904,11 @@ export const partnerCreateReferral = onRequest({ invoker: 'public' }, async (req
     entrepreneur_agreed_at: now,
     created_via_api_key_id: auth.key_id,
   });
+  if (status === 'unavailable') { res.status(409).json({ error: 'Introduction unavailable' }); return; }
   if (ownRef) await indexOwnRecord(db, 'referral', orgId, ownRef, ref.id);
   await logAudit(db, 'partner_referral_created', orgId, { referral_id: ref.id, receiving_org_id: receivingOrgId, ecosystem_id: ecosystemId });
 
-  res.status(201).json({ ok: true, referral_id: ref.id, status: 'pending', action: 'created' });
+  res.status(201).json({ ok: true, referral_id: ref.id, status, action: 'created' });
 });
 
 /**
@@ -1991,9 +2019,18 @@ export const partnerListReferrals = onRequest({ invoker: 'public' }, async (req,
   const people = new Map<string, FirebaseFirestore.DocumentData>();
   for (const id of personIds) {
     const p = await db.collection('people').doc(id).get();
-    if (p.exists) people.set(id, p.data()!);
+    if (p.exists) {
+      const email = p.get('email');
+      const prefs = email && (await db.collection('outreach_preferences').doc(mailbox(email)).get()).data();
+      if (!blocked(prefs, orgId)) people.set(id, p.data()!);
+    }
   }
 
+  await recordAccess(db, orgId, ecosystemId, rows.filter(r => {
+    const p = people.get(r.subject_person_id);
+    return p?.email && (p.external_refs?.some((x: ExternalRef) => x.owner_org_id === orgId) ||
+      (direction === 'incoming' && ['accepted','completed'].includes(r.status)));
+  }).map(r => r.subject_person_id), 'Referral API');
   res.json({
     ok: true,
     referrals: rows.map((r) => {
@@ -2018,7 +2055,7 @@ export const partnerListReferrals = onRequest({ invoker: 'public' }, async (req,
           nexus_id: r.subject_person_id,
           first_name: person.first_name || '',
           last_name: person.last_name || '',
-          ...(direction === 'outgoing' || r.status !== 'pending' || ownRef ? { email: person.email || '' } : {}),
+          ...(ownRef || (direction === 'incoming' && ['accepted', 'completed'].includes(r.status)) ? { email: person.email || '' } : {}),
           your_external_ref: ownRef ? { source: ownRef.source, id: ownRef.id } : null,
         } : null,
       };

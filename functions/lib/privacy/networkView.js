@@ -34,6 +34,8 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getNetworkStats = exports.getNetworkView = exports.loadNetworkData = exports.resolveViewer = void 0;
+const trust_1 = require("../trust");
+const outreach_1 = require("../outreach");
 /**
  * getNetworkView — the redacting read path.
  *
@@ -194,6 +196,49 @@ exports.getNetworkView = (0, https_1.onRequest)({ invoker: 'public' }, async (re
     }
     const data = await (0, exports.loadNetworkData)(db, ecosystemId);
     const view = (0, policy_1.buildNetworkView)(viewer, data);
+    // Contact fields supplied on the formal introduction stay off the
+    // shared referral document, including its notes and webhook payloads.
+    if (viewer.orgId && viewer.orgHasSigned && ['eso_admin', 'eso_staff', 'eso_coach'].includes(viewer.role)) {
+        const accepted = view.referrals.filter(r => r._access === 'full' && r.receiving_org_id === viewer.orgId &&
+            r.entrepreneur_agreed === true && ['accepted', 'completed'].includes(r.status || ''));
+        if (accepted.length) {
+            const contacts = await db.getAll(...accepted.map(r => db.collection('referral_contacts').doc(r.id)));
+            contacts.forEach((doc, i) => {
+                if (doc.exists && doc.get('receiving_org_id') === viewer.orgId && doc.get('ecosystem_id') === ecosystemId) {
+                    Object.assign(accepted[i], { introduction_contact: { email: doc.get('email'), phone: doc.get('phone') } });
+                }
+            });
+        }
+        const recipients = view.people.filter(p => p.email && p._visibility === 'works_with');
+        const emails = new Set(recipients.map(p => p.email));
+        for (const r of accepted)
+            if (r.introduction_contact?.email)
+                emails.add(r.introduction_contact.email);
+        const hidden = new Set();
+        if (emails.size) {
+            const prefs = await db.getAll(...Array.from(emails, email => db.collection('outreach_preferences').doc((0, outreach_1.mailbox)(email))));
+            for (const doc of prefs)
+                if ((0, trust_1.blocked)(doc.data(), viewer.orgId))
+                    hidden.add(doc.id);
+        }
+        const disclosed = [];
+        for (const p of recipients) {
+            if (hidden.has((0, outreach_1.mailbox)(p.email)))
+                delete p.email;
+            else
+                disclosed.push(p.id);
+        }
+        for (const r of accepted) {
+            const contact = r.introduction_contact;
+            if (!contact)
+                continue;
+            if (contact.email && hidden.has((0, outreach_1.mailbox)(contact.email)))
+                delete r.introduction_contact;
+            else if (r.subject_person_id)
+                disclosed.push(r.subject_person_id);
+        }
+        await (0, trust_1.recordAccess)(db, viewer.orgId, ecosystemId, disclosed, 'Partner network view');
+    }
     res.json({
         ok: true,
         viewer: { role: viewer.role, org_id: viewer.orgId, ecosystem_id: viewer.ecosystemId, org_has_signed: viewer.orgHasSigned !== false },

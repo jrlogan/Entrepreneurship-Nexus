@@ -9,7 +9,7 @@ network agreements; entrepreneurs agree to it on the consent terms.
 | | What | Who sees it |
 |---|---|---|
 | **Always shared** | Name; each organization's own records with the entrepreneur; the *fact* of each other's activity — which partner, what kind (meeting, program, referral), when, status | Staff at organizations that actually work with the entrepreneur |
-| | Email — only once the organization needs it: the receiver of a referral sees no email until it accepts (`computeWorksWith(…, { acceptedOnly: true })`); the directory never carries contact details | Same, once they have accepted |
+| | Email — own submitted contacts or the named founder on an accepted or completed introduction. Activity logs, participation and outgoing referrals do not unlock email. See [outreach controls](OUTREACH.md). | The submitting or accepting partner |
 | **The entrepreneur's choice** | Listing in the network directory (name and venture only) — **on by default** when they consent, so the network builds a list of people to connect | Partners who do *not* already work with them |
 | | Details of another organization's records — program names, descriptions, referral outcomes — **off by default** | Partners who work with them, if the entrepreneur shares with all of them or with that partner |
 | **Never shared** | Interaction notes; referral notes outside the two parties; each organization's internal record IDs (`external_refs`). Financial information is not collected at all | Only the organization that wrote them |
@@ -89,11 +89,10 @@ consortium (it is on the deck's discussion list).
 - **Recorded** by `functions/src/consent/recordConsent.ts`: agreement
   acceptances with version and hash, the directory and detail-sharing choices
   on `network_profiles/{personId}`, and an audit trail.
-- **Nobody is added without being told.** When a partner adds someone without
-  attaching consent, the network emails them the notice itself
-  (`ensureConsentNotice` in `partnerApi.ts`); the partner cannot switch it off.
-  Each partner that adds them triggers one notice naming that partner; the
-  same partner never triggers a second, and nothing is sent once they answer.
+- **Consent notices.** A partner adding someone without consent triggers a
+  network notice naming that partner. After a successful send or a founder
+  response, later syncs from the same partner do not send another notice.
+  Failed sends can retry on later syncs within the [outreach limits](OUTREACH.md).
 - A GET never records consent (email scanners follow links). Signing in with a
   partner's account (SSO) is not consent.
 

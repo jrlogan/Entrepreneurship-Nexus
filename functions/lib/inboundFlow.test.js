@@ -133,6 +133,7 @@ Jordan`,
         assert.equal(body.ok, true);
         assert.equal(body.auto_approved, true, 'Should have been auto-approved');
         assert.equal(body.review_required, false);
+        referralId = body.referral_id;
         messageId = body.inbound_message_id;
         assert.ok(messageId, 'Should return inbound_message_id');
     });
@@ -144,7 +145,7 @@ Jordan`,
         assert.equal(msg.from_email, 'staff@makehaven.org');
     });
     (0, node_test_1.it)('referral was created', async () => {
-        const referral = await queryFirst('referrals', 'source', 'bcc_intake');
+        const referral = await getDoc('referrals', referralId);
         assert.ok(referral, 'A referral should have been created');
         assert.equal(referral.ecosystem_id, ECO_ID);
         assert.equal(referral.referring_org_id, MAKEHAVEN_ORG_ID);
@@ -411,7 +412,7 @@ Jordan`,
             text_body: 'Introducing a new client from my personal email.',
         });
         assert.equal(status, 200, JSON.stringify(body));
-        const referral = await queryFirst('referrals', 'source', 'bcc_intake');
+        const referral = await getDoc('referrals', body.referral_id);
         assert.ok(referral, 'Referral should exist');
         assert.equal(referral.referring_person_id, senderPersonId, 'Should resolve referring_person_id from secondary email match');
     });

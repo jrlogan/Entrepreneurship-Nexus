@@ -53,7 +53,7 @@ const auth_1 = require("firebase-admin/auth");
 // ---------------------------------------------------------------------------
 const FUNCTIONS_BASE = 'http://127.0.0.1:55001/entrepreneurship-nexus-local/us-central1';
 const FIRESTORE_HOST = '127.0.0.1:58080';
-const AUTH_HOST = '127.0.0.1:9099';
+const AUTH_HOST = '127.0.0.1:59099';
 const PROJECT_ID = 'entrepreneurship-nexus-local';
 process.env.FIRESTORE_EMULATOR_HOST = FIRESTORE_HOST;
 process.env.FIREBASE_AUTH_EMULATOR_HOST = AUTH_HOST;
@@ -92,6 +92,9 @@ const createTestUser = async (email, displayName) => {
 };
 /** Seed an admin user in Firestore so createInvite can verify permissions. */
 const seedAdminPerson = async (uid, email) => {
+    await db.collection('person_memberships').doc(uid).set({
+        person_id: uid, ecosystem_id: ECO_ID, status: 'active', system_role: 'platform_admin',
+    });
     await db.collection('people').doc(uid).set({
         id: uid,
         auth_uid: uid,

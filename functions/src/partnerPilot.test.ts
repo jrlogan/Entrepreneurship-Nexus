@@ -1,3 +1,4 @@
+import { routeReferral, recordAccess } from './trust';
 /**
  * Integration tests for the pilot additions to the Partner API: consent
  * collected in a partner's own form, the hosted consent link, referrals and
@@ -7,6 +8,7 @@
  * Runs against the emulators (firestore + functions), like partnerApi.test.ts:
  *   npm --prefix functions run test:emulator
  */
+import { reserveMail, mailbox } from './outreach';
 import { describe, it, before } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { createHash } from 'crypto';
@@ -332,6 +334,7 @@ describe('activity and participation from partner systems', () => {
 // ─── The network view, as a signed-in staff member ────────────────────────────
 
 const AUTH_EMULATOR = 'http://127.0.0.1:59099';
+process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:59099';
 
 /** Create an emulator auth user and return an ID token for it. */
 const signUp = async (email: string): Promise<{ uid: string; idToken: string }> => {
@@ -417,5 +420,175 @@ describe('getNetworkView — what a partner sees', () => {
   it('refuses someone acting for an organization they do not belong to', async () => {
     const { body } = await viewAs(staffB.idToken, ORG_A);
     assert.equal(body.viewer.org_id, ORG_B, 'falls back to the caller\'s own organization');
+  });
+});
+
+
+describe('outreach protections', () => {
+  it('rejects multiple addresses and protects the shared identity on later syncs', async () => {
+    const original = await pushPerson(KEY_A, ORG_A, 'fixed-email', 'fixed@example.com');
+    assert.equal(original.status, 201);
+    const changed = await pushPerson(KEY_A, ORG_A, 'fixed-email', 'changed@example.com');
+    assert.equal(changed.status, 409);
+    assert.equal(changed.body.reason, 'email_change_requires_review');
+    assert.equal((await db.collection('people').doc(original.body.nexus_id).get()).get('email'), 'fixed@example.com');
+    assert.equal((await pushPerson(KEY_A, ORG_A, 'multi', 'first@example.com,second@example.com')).status, 400);
+  });
+
+  it('serializes concurrent sends and enforces a rolling recipient limit across organizations', async () => {
+    const email = 'rolling@example.com';
+    const now = Date.now();
+    const send = (org: string, time = now) => reserveMail(db, email, org, 'access_invite', time);
+    assert.equal((await Promise.all([send('a'), send('a')])).filter(Boolean).length, 1);
+    assert.ok(await send('b'));
+    assert.ok(await send('c'));
+    assert.equal(await send('d'), null);
+    assert.ok(await send('a', now + 86400000));
+  });
+
+  it('limits a partner across different recipients and message types', async () => {
+    for (let i = 0; i < 25; i++) assert.ok(await reserveMail(db, 'limit' + i + '@example.com', 'burst', 'access_invite'));
+    assert.equal(await reserveMail(db, 'another@example.com', 'burst', 'referral_follow_up'), null);
+  });
+
+  it('requires confirmation to mute and report, keeps privacy notices separate', async () => {
+    const email = 'mute@example.com';
+    const token = await reserveMail(db, email, 'a', 'access_invite');
+    const url = FUNCTIONS_BASE + '/stopOutreach?token=' + token;
+    assert.equal((await fetch(url)).status, 200);
+    const pref = db.collection('outreach_preferences').doc(mailbox(email));
+    assert.equal((await pref.get()).exists, false);
+    for (let i = 0; i < 2; i++) {
+      assert.equal((await fetch(url, { method: 'POST', body: new URLSearchParams({ choice: 'report' }) })).status, 200);
+    }
+    assert.equal((await pref.get()).get('muted'), true);
+    assert.equal(await reserveMail(db, email.toUpperCase(), 'b', 'referral_decision_update'), null);
+    assert.ok(await reserveMail(db, email, 'a', 'privacy_notice'));
+    assert.ok((await db.collection('outreach_reports').doc(createHash('sha256').update(token!).digest('hex')).get()).exists);
+  });
+});
+
+describe('partner outreach administration', () => {
+  it('only a platform admin can pause all optional mail from a partner', async () => {
+    const { uid, idToken } = await signUp('operator-' + Date.now() + '@example.com');
+    const org = 'org_outreach_test';
+    await db.collection('organizations').doc(org).set({ id: org, name: 'Mail test' });
+    const account = db.collection('people').doc(uid);
+    const manage = (paused: boolean) => fetch(FUNCTIONS_BASE + '/manageOutreach', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + idToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ org_id: org, paused, ecosystem_id: ECO_ID }),
+    });
+    await account.set({ system_role: 'eso_admin' });
+    assert.equal((await manage(true)).status, 403);
+    await account.update({ system_role: 'platform_admin' });
+    assert.equal((await manage(true)).status, 200);
+    const email = 'paused-' + Date.now() + '@example.com';
+    assert.equal(await reserveMail(db, email, org, 'access_invite'), null);
+    assert.ok(await reserveMail(db, email, org, 'privacy_notice'));
+    assert.equal((await manage(false)).status, 200);
+    assert.ok(await reserveMail(db, email, org, 'access_invite'));
+  });
+});
+
+describe('formal introduction contact release', () => {
+  it('keeps structured contact details off the shared record and releases them on acceptance', async () => {
+    const sender = await signUp('form-sender-' + Date.now() + '@example.com');
+    const receiver = await signUp('form-receiver-' + Date.now() + '@example.com');
+    const org = 'org_form_receiver';
+    await db.collection('organizations').doc(org).set({ id: org, name: 'Formal test provider', roles: ['eso'], ecosystem_ids: [ECO_ID] });
+    await signOrg(org);
+    for (const [uid, organization_id] of [[sender.uid, ORG_A], [receiver.uid, org]]) {
+      const account = { organization_id, ecosystem_id: ECO_ID, system_role: 'eso_staff', status: 'active' };
+      await db.collection('people').doc(uid).set({ ...account, id: uid, first_name: 'Form', last_name: 'Staff', email: uid + '@example.com', auth_uid: uid, ecosystem_ids: [ECO_ID] });
+      await db.collection('person_memberships').doc(uid).set({ ...account, person_id: uid });
+    }
+    const submit = (agreed: boolean) => fetch(FUNCTIONS_BASE + '/submitReferralForm', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + sender.idToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receiving_org_id: org, venture_name: 'Test Studio', contact_phone: '555-0123',
+        contact_email: 'formal@example.com', allow_intro_contact: agreed }),
+    });
+    assert.equal((await submit(false)).status, 400);
+    const res = await submit(true);
+    const result = await res.json() as { referral_id: string };
+    assert.ok(result.referral_id, JSON.stringify(result));
+    const record = db.collection('referrals').doc(result.referral_id);
+    assert.doesNotMatch(JSON.stringify((await record.get()).data()), /555-0123|formal@example/);
+    const referral = async () => (await viewAs(receiver.idToken, org)).body.referrals.find((r: any) => r.id === record.id);
+    assert.equal((await referral()).introduction_contact, undefined);
+    await record.update({ status: 'accepted' });
+    assert.deepEqual((await referral()).introduction_contact, { email: 'formal@example.com', phone: '555-0123' });
+  });
+});
+
+describe('founder approval', () => {
+  before(seed);
+  it('holds commercial introductions until an explicit one-time decision', async () => {
+    const org = 'org_commercial';
+    await db.collection('organizations').doc(org).set({ name: 'Agency <test>', tax_status: 'for_profit',
+      ecosystem_ids: [ECO_ID], roles: ['eso'] });
+    const id = 'held-' + Date.now();
+    await pushPerson(KEY_A, ORG_A, id, id + '@example.com');
+    const submit = (ref: string) => call('POST', 'partnerCreateReferral', {
+      ecosystem_id: ECO_ID, receiving_org_id: org, entrepreneur_agreed: true, notes: 'Requested advice',
+      person_external_ref: { source: 'crm', id }, referral_external_ref: { source: 'crm', id: ref },
+    }, KEY_A);
+    const result = await submit(id);
+    assert.equal(result.body.status, 'awaiting_founder', JSON.stringify(result.body));
+    const referral = db.collection('referrals').doc(result.body.referral_id);
+    assert.equal((await referral.get()).exists, false);
+    assert.equal((await submit(id)).body.referral_id, referral.id);
+    const token = 'd'.repeat(64);
+    const request = db.collection('introduction_requests').doc(referral.id);
+    await request.update({ digest: createHash('sha256').update(token).digest('hex') });
+    const query = { id: referral.id, token };
+    assert.equal((await call('GET','reviewIntroduction',undefined,undefined,query)).status, 200);
+    assert.equal((await referral.get()).exists, false);
+    const answer = (choice: string, secret = token) => call('POST','reviewIntroduction',{ choice },undefined,{ ...query, token: secret });
+    assert.equal((await answer('approve', 'a'.repeat(64))).status, 410);
+    assert.equal((await answer('approve')).status, 200);
+    assert.ok((await referral.get()).get('founder_approved_at'));
+    assert.equal((await answer('decline')).status, 410);
+    const second = await submit(id + '-2');
+    query.id = second.body.referral_id;
+    await db.collection('introduction_requests').doc(query.id).update({ digest: createHash('sha256').update(token).digest('hex') });
+    assert.equal((await answer('decline')).status, 200);
+    assert.equal((await db.collection('referrals').doc(query.id).get()).exists, false);
+  });
+});
+
+describe('Trust Center controls', () => {
+  it('binds decisions to the founder and enforces a report across contact channels', async () => {
+    const { getAuth } = await import('firebase-admin/auth');
+    const email = 'trust-' + Date.now() + '@example.com';
+    const owner = await signUp(email);
+    const other = await signUp('other-' + email);
+    const org = 'org_trust_receiver';
+    await db.collection('organizations').doc(org).set({ name: 'Test partner', roles: ['eso'],
+      membership_tier: 'referral_partner', ecosystem_ids: [ECO_ID] });
+    for (const account of [owner, other]) {
+      await getAuth().updateUser(account.uid, { emailVerified: true });
+      await db.collection('people').doc(account.uid).set({ system_role: 'entrepreneur', ecosystem_ids: [ECO_ID],
+        email: account === owner ? email : 'other-' + email });
+    }
+    const id = db.collection('referrals').doc().id;
+    const row = { id, referring_org_id: ORG_A, receiving_org_id: org, subject_person_id: owner.uid,
+      ecosystem_id: ECO_ID, status: 'pending' };
+    assert.equal(await routeReferral(db, row), 'awaiting_founder');
+    const manage = (token: string, action?: string, target?: string) => fetch(FUNCTIONS_BASE + '/trustCenter', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ecosystem_id: ECO_ID, action, id: target, person_id: owner.uid }),
+    });
+    assert.equal((await manage(other.idToken, 'approve', id)).status, 409);
+    await recordAccess(db, org, ECO_ID, [owner.uid, owner.uid], 'Test');
+    const data = await (await manage(owner.idToken, 'report', org)).json() as any;
+    assert.deepEqual(data.blocked, [org], JSON.stringify(data));
+    assert.equal(data.history.length, 1);
+    assert.equal(data.requests[0].id, id);
+    assert.equal((await manage(owner.idToken, 'approve', id)).status, 409);
+    assert.equal(await routeReferral(db, { ...row, id: id + 'b' }), 'unavailable');
+    assert.equal(await reserveMail(db, email, org, 'access_invite'), null);
+    assert.equal((await manage(owner.idToken, 'restore', org)).status, 200);
+    assert.equal((await manage(owner.idToken, 'approve', id)).status, 200);
+    assert.ok((await db.collection('referrals').doc(id).get()).exists);
   });
 });
