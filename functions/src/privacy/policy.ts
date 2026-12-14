@@ -65,6 +65,7 @@ export interface Viewer {
 }
 
 export interface PolicyExternalRef {
+  secondary_only?: boolean;
   source: string;
   id: string;
   owner_org_id?: string;
@@ -467,7 +468,7 @@ export const buildNetworkView = (viewer: Viewer, data: NetworkData): NetworkView
   if (isStaff && hasSigned && viewer.orgId) {
     if (!isReferralPartner) {
       for (const person of data.people) {
-        if (person.created_by_org_id === viewer.orgId || ownRefsOnly(person.external_refs, viewer.orgId).length) {
+        if (person.created_by_org_id === viewer.orgId || ownRefsOnly(person.external_refs, viewer.orgId).some(ref => !ref.secondary_only)) {
           mayContact.add(personKey(person.id));
         }
       }
