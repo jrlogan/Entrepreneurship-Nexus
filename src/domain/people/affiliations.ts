@@ -31,7 +31,10 @@ export const getAllOrganizationAffiliations = (person: Person | null | undefined
       relationship_type: person.system_role === 'entrepreneur' ? 'founder' : 'employee',
       status: 'active',
       can_self_manage: person.system_role === 'entrepreneur',
-      ecosystem_ids: person.memberships
+      // People seen through the network view at directory level arrive without
+      // `memberships` (the privacy policy sends only the directory fields), and
+      // partner-pushed records may never have had the field.
+      ecosystem_ids: (person.memberships || [])
         .filter((membership) => membership.organization_id === person.organization_id)
         .map((membership) => membership.ecosystem_id),
     });
