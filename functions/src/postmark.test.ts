@@ -27,6 +27,8 @@ test('staging validates against a synthetic envelope and rejects malformed ackno
   const mock = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     assert.equal(new Headers(init.headers).get('X-Postmark-Server-Token'), 'POSTMARK_API_TEST');
     assert.equal(JSON.parse(String(init.body)).To, 'nexus-validation@example.com');
+    assert.equal(JSON.parse(String(init.body)).TrackOpens, false);
+    assert.equal(JSON.parse(String(init.body)).TrackLinks, 'None');
     return Response.json(reply);
   });
   assert.equal((await submitPostmark('person@example.com', message)).status, 'validated');

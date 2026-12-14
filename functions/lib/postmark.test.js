@@ -31,6 +31,8 @@ const message = { Subject: 'Test', TextBody: 'Test', HtmlBody: '<p>Test</p>' };
     const mock = t.mock.method(globalThis, 'fetch', async (_url, init) => {
         strict_1.default.equal(new Headers(init.headers).get('X-Postmark-Server-Token'), 'POSTMARK_API_TEST');
         strict_1.default.equal(JSON.parse(String(init.body)).To, 'nexus-validation@example.com');
+        strict_1.default.equal(JSON.parse(String(init.body)).TrackOpens, false);
+        strict_1.default.equal(JSON.parse(String(init.body)).TrackLinks, 'None');
         return Response.json(reply);
     });
     strict_1.default.equal((await (0, postmark_1.submitPostmark)('person@example.com', message)).status, 'validated');

@@ -35,6 +35,7 @@ export async function submitPostmark(email: string, message: Message) {
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Postmark-Server-Token': serverToken },
     body: JSON.stringify({
       ...message, From: fromEmail, MessageStream: stream,
+      TrackOpens: false, TrackLinks: 'None',
       To: test ? 'nexus-validation@example.com' : redirect || email,
       Subject: redirect ? `[REDIRECTED to ${email}] ${message.Subject}` : message.Subject,
     }),
