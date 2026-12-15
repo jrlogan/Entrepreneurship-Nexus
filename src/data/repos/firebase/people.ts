@@ -13,6 +13,7 @@ interface FirestorePersonRecord {
   avatar_url?: string;
   role?: string;
   system_role: SystemRole;
+  organization_id?: string;
   primary_organization_id: string;
   ecosystem_id?: string;
   tags?: string[];
@@ -54,7 +55,10 @@ const toPerson = (
     avatar_url: record.avatar_url,
     role: record.role || '',
     system_role: primaryMembership?.system_role || record.system_role,
-    organization_id: primaryMembership?.organization_id || record.primary_organization_id,
+    // Platform admins may hold a network-level membership separate from
+    // their own partner organization. Staff remain scoped to their membership.
+    organization_id: (record.system_role === 'platform_admin' && record.organization_id)
+      || primaryMembership?.organization_id || record.organization_id || record.primary_organization_id,
     ecosystem_id: primaryMembership?.ecosystem_id || record.ecosystem_id || '',
     memberships: normalizedMemberships,
     organization_affiliations: record.organization_affiliations,

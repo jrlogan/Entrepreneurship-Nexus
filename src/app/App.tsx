@@ -62,7 +62,8 @@ import { LinkedAccountBanner } from '../features/sso/LinkedAccountBanner';
 import { MyVenturesView } from '../features/portal/MyVenturesView';
 import { DemoWalkthrough } from '../features/onboarding/DemoWalkthrough';
 import { IntegrationGuideView } from '../features/integration/IntegrationGuideView';
-import { PartnerOnboardingView } from '../features/onboarding/PartnerOnboardingView';
+import { JoinNetworkView } from '../features/onboarding/JoinNetworkView';
+import { membershipTierOf } from '../domain/agreements/types';
 import { PartnersView } from '../features/admin/PartnersView';
 import { getViewerSignatureStatus } from '../domain/agreements/orgEnforcement';
 
@@ -517,6 +518,7 @@ const App = () => {
   // Fetch Scoped Data based on Current Ecosystem AND Permissions
   // Dependent on dataVersion to trigger re-fetch/re-render when data changes
   const [organizations, setOrganizations] = useState<(Organization & { _access: { level: 'basic' | 'detailed', reason: string } })[]>([]);
+  const [loadingOrganizations, setLoadingOrganizations] = useState(true);
   const [archivedOrganizations, setArchivedOrganizations] = useState<Organization[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [interactions, setInteractions] = useState<Interaction[]>([]);
@@ -524,13 +526,16 @@ const App = () => {
   const [services, setServices] = useState<Service[]>([]);
 
   useEffect(() => {
+    let cancelled = false;
     setOrganizations([]);
+    setLoadingOrganizations(!!viewerContext);
     if (viewerContext) {
       fetchAcrossViewerNetworks((ecosystemId) =>
         repos.organizations.getAll({ ...viewerContext, ecosystemId }, ecosystemId)
       )
-        .then(setOrganizations)
-        .catch(() => setOrganizations([]));
+        .then(rows => { if (!cancelled) setOrganizations(rows); })
+        .catch(() => { if (!cancelled) setOrganizations([]); })
+        .finally(() => { if (!cancelled) setLoadingOrganizations(false); });
       // Archived records are an operator tool (restoring after a bad merge).
       const canSeeArchived = ['platform_admin', 'ecosystem_manager'].includes(currentRole);
       if (canSeeArchived && repos.organizations.getArchived) {
@@ -539,6 +544,7 @@ const App = () => {
           .catch(() => setArchivedOrganizations([]));
       }
     }
+    return () => { cancelled = true; };
   }, [repos, viewerContext, currentEcosystemId, dataVersion, currentRole]);
 
   useEffect(() => {
@@ -608,8 +614,8 @@ const App = () => {
       return;
     }
     let cancelled = false;
-    const tier = myOrganization?.membership_tier;
-    getViewerSignatureStatus({ viewerOrgId: currentOrgId, ecosystemId: currentEcosystemId, tier: tier === 'referral_partner' ? 'referral_partner' : 'member' })
+    const tier = membershipTierOf(myOrganization);
+    getViewerSignatureStatus({ viewerOrgId: currentOrgId, ecosystemId: currentEcosystemId, tier })
       .then((status) => { if (!cancelled) setOrgSignature(status.signed ? 'signed' : 'unsigned'); })
       .catch(() => { if (!cancelled) setOrgSignature('unknown'); });
     return () => { cancelled = true; };
@@ -727,7 +733,10 @@ const App = () => {
     // acting for a support organization (the operator's own org) is too.
     if ((currentRole === 'eso_admin' || (isPlatformAdmin && !!myOrganization?.roles.includes('eso'))) && orgSignature === 'unsigned') {
       sentAdminToOnboarding.current = true;
-      if (view !== 'join_network') setView('join_network');
+      if (view !== 'join_network') {
+        setSelectedOrgId(null);
+        setView('join_network');
+      }
     }
   }, [currentRole, orgSignature, view, isPlatformAdmin, myOrganization]);
 
@@ -872,14 +881,22 @@ const App = () => {
                  onRefresh={refreshData}
                />
            )}
-           {view === 'join_network' && (isEsoRole || isPlatformAdmin) && myOrganization?.roles.includes('eso') && (
-               <PartnerOnboardingView
-                 organization={myOrganization}
+           {view === 'join_network' && (
+               <JoinNetworkView
+                 organizations={organizations}
+                 actingId={currentOrgId}
+                 requestedId={selectedOrgId}
+                 loading={loadingOrganizations}
+                 onChoose={orgId => applyRoute({ view: 'join_network', orgId, ecosystemId: currentEcosystemId })}
+                 onRetry={() => { repos.networkView.invalidate(); refreshData(); }}
                  ecosystem={currentEcosystem}
                  person={activeUser}
                  role={currentRole}
                  onSigned={() => { setSignatureVersion((v) => v + 1); repos.networkView.invalidate(); refreshData(); }}
-                 onOpenIntegrationGuide={() => handleNavigate('integration')}
+                 onOpenIntegrationGuide={orgId => {
+                   if (isPlatformAdmin && orgId !== currentOrgId) switchActingOrg(orgId);
+                   handleNavigate('integration');
+                 }}
                />
            )}
            {view === 'dashboard' && (
