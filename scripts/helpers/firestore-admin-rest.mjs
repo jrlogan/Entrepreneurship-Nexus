@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process';
 
-const FIRESTORE_API_BASE = 'https://firestore.googleapis.com/v1';
+// With FIRESTORE_EMULATOR_HOST set (the variable the Firebase SDKs use), scripts
+// talk to the local emulator, so a change can be rehearsed before it is real.
+const EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST;
+const FIRESTORE_API_BASE = EMULATOR_HOST ? `http://${EMULATOR_HOST}/v1` : 'https://firestore.googleapis.com/v1';
 
 const normalizeProjectId = (projectId) => {
   if (!projectId) {
@@ -10,6 +13,12 @@ const normalizeProjectId = (projectId) => {
 };
 
 export const getAccessToken = () => {
+  if (EMULATOR_HOST) return 'owner';
+  // FIRESTORE_ACCESS_TOKEN lets a caller supply a token from another login
+  // (for example when gcloud's active account has no access to the project).
+  if (process.env.FIRESTORE_ACCESS_TOKEN) {
+    return process.env.FIRESTORE_ACCESS_TOKEN.trim();
+  }
   const token = execFileSync('gcloud', ['auth', 'print-access-token'], { encoding: 'utf8' }).trim();
   if (!token) {
     throw new Error('Unable to get gcloud access token.');
@@ -72,6 +81,7 @@ const fromFirestoreValue = (value) => {
 const fromFirestoreDocument = (doc) => ({
   name: doc.name,
   id: doc.name.split('/').pop(),
+  updateTime: doc.updateTime,
   fields: Object.fromEntries(
     Object.entries(doc.fields || {}).map(([key, value]) => [key, fromFirestoreValue(value)])
   ),
@@ -79,7 +89,7 @@ const fromFirestoreDocument = (doc) => ({
 
 const request = async (projectId, path, init = {}) => {
   const token = getAccessToken();
-  const response = await fetch(`${FIRESTORE_API_BASE}/projects/${normalizeProjectId(projectId)}/databases/(default)/documents/${path}`, {
+  const response = await fetch(`${FIRESTORE_API_BASE}/projects/${normalizeProjectId(projectId)}/databases/(default)/documents${path.startsWith(':') ? '' : '/'}${path}`, {
     ...init,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -152,4 +162,33 @@ export const deleteDocumentByName = async (documentName) => {
     const text = await response.text();
     throw new Error(`Failed to delete document ${documentName} (${response.status}): ${text}`);
   }
+};
+
+export const listRootCollections = async (projectId) => {
+  const json = await request(projectId, ':listCollectionIds', { method: 'POST', body: JSON.stringify({ pageSize: 300 }) });
+  return json.collectionIds || [];
+};
+
+/**
+ * Applies several writes as one atomic commit: all of them land or none do.
+ *
+ * Each write sets only the fields given (`setDocument` replaces the whole
+ * document). `updateTime` makes the commit fail if the document changed since
+ * it was read; `exists: false` makes it fail if the document is already there.
+ */
+export const commitWrites = async (projectId, writes) => {
+  const root = `projects/${normalizeProjectId(projectId)}/databases/(default)/documents`;
+  return request(projectId, ':commit', {
+    method: 'POST',
+    body: JSON.stringify({
+      writes: writes.map(({ path, fields, updateTime, exists }) => ({
+        update: {
+          name: `${root}/${path}`,
+          fields: Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, toFirestoreValue(value)])),
+        },
+        updateMask: { fieldPaths: Object.keys(fields) },
+        ...(updateTime ? { currentDocument: { updateTime } } : exists !== undefined ? { currentDocument: { exists } } : {}),
+      })),
+    }),
+  });
 };

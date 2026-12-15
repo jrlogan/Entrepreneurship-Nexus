@@ -5,9 +5,8 @@ import type { OwnerCharacteristic, OrgCertification } from '../../domain/organiz
 import { ENUMS } from '../../domain/standards/enums';
 import { Modal, FORM_LABEL_CLASS, FORM_INPUT_CLASS, FORM_SELECT_CLASS, FORM_TEXTAREA_CLASS, Badge } from '../../shared/ui/Components';
 import { SearchableSelect } from '../../shared/ui/SearchableSelect';
-import { useViewer } from '../../data/AppDataContext';
+import { useEcosystems, useViewer } from '../../data/AppDataContext';
 import { uploadImageFile } from '../../services/storageUploads';
-import { ALL_ECOSYSTEMS } from '../../data/mockData';
 import { queryCollection, setDocument, whereEquals } from '../../services/firestoreClient';
 import type { AuthorizedSenderDomain } from '../../domain/inbound/types';
 
@@ -21,6 +20,7 @@ interface EditOrgModalProps {
 
 export const EditOrgModal = ({ org, isOpen, onClose, onSave }: EditOrgModalProps) => {
     const viewer = useViewer();
+    const ecosystems = useEcosystems();
     const [name, setName] = useState(org.name);
     const [description, setDescription] = useState(org.description);
     const [url, setUrl] = useState(org.url || '');
@@ -42,7 +42,7 @@ export const EditOrgModal = ({ org, isOpen, onClose, onSave }: EditOrgModalProps
     const [esoDomains, setEsoDomains] = useState<string[]>([]);
     const [domainInput, setDomainInput] = useState('');
     const ecosystemTagOptions = Array.from(new Set(
-        ALL_ECOSYSTEMS
+        ecosystems
             .filter((ecosystem) => org.ecosystem_ids.includes(ecosystem.id) || ecosystem.id === viewer.ecosystemId)
             .flatMap((ecosystem) => ecosystem.tags || [])
     ));

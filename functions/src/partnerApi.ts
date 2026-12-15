@@ -361,6 +361,14 @@ const ensureEcosystemMembership = async (
   const existingRole = existing.data()?.system_role as string | undefined;
   if (existing.exists && existing.data()?.status === 'active') return;
 
+  // Someone who already works for an organization in this network belongs to
+  // it. Adding a personal entrepreneur membership next to their staff one
+  // would also undo what acceptInvite does (it retires the personal one), and
+  // turned a partner's own admin into an entrepreneur when they tested the
+  // API with their own email address.
+  const held = await db.collection('person_memberships').where('person_id', '==', personId).get();
+  if (held.docs.some((doc) => doc.get('ecosystem_id') === ecosystemId && doc.get('status') === 'active')) return;
+
   await membershipRef.set(
     {
       id: membershipRef.id,

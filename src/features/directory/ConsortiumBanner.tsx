@@ -12,9 +12,9 @@ import {
   selectBannerTone,
   type ViewerSignatureStatus,
 } from '../../domain/agreements/orgEnforcement';
-import { ALL_ECOSYSTEMS } from '../../data/mockData';
+import { ecosystemName as nameOfEcosystem } from '../../domain/ecosystems/lookup';
 import { Modal } from '../../shared/ui/Components';
-import { useViewer } from '../../data/AppDataContext';
+import { useEcosystems, useViewer } from '../../data/AppDataContext';
 
 interface Props {
   subjectOrg: Organization;
@@ -25,6 +25,7 @@ const isEsoStaffRole = (role: string): boolean =>
 
 export const ConsortiumBanner: React.FC<Props> = ({ subjectOrg }) => {
   const viewer = useViewer();
+  const ecosystems = useEcosystems();
   const [status, setStatus] = useState<ViewerSignatureStatus | null>(null);
   const [viewing, setViewing] = useState<OrgAgreementType | null>(null);
 
@@ -50,7 +51,7 @@ export const ConsortiumBanner: React.FC<Props> = ({ subjectOrg }) => {
 
   if (!showForRole || isOwnOrg) return null;
 
-  const ecosystemName = ALL_ECOSYSTEMS.find((e) => e.id === viewer.ecosystemId)?.name || 'this ecosystem';
+  const ecosystemName = nameOfEcosystem(ecosystems, viewer.ecosystemId, 'this ecosystem');
   const enforcementActive = isHardEnforcementActive();
 
   const hasGap = !!status && !status.signed;

@@ -7,13 +7,13 @@ import { Card, Badge, Avatar, Modal, FORM_INPUT_CLASS, FORM_LABEL_CLASS, FORM_SE
 import { SearchableSelect } from '../../shared/ui/SearchableSelect';
 import { LogInteractionModal } from '../interactions/LogInteractionModal';
 import { CreateReferralModal } from '../referrals/CreateReferralModal';
-import { useRepos, useViewer } from '../../data/AppDataContext';
+import { useEcosystems, useRepos, useViewer } from '../../data/AppDataContext';
 import { getAllOrganizationAffiliations } from '../../domain/people/affiliations';
 import type { PersonOrganizationAffiliation } from '../../domain/people/types';
 import { ENUMS } from '../../domain/standards/enums';
 import { uploadImageFile } from '../../services/storageUploads';
 import { callHttpFunction } from '../../services/httpFunctionClient';
-import { ALL_ECOSYSTEMS } from '../../data/mockData';
+import { findEcosystem } from '../../domain/ecosystems/lookup';
 import { LinkedAccountsSection } from '../sso/LinkedAccountsSection';
 
 interface PersonDetailViewProps {
@@ -47,6 +47,7 @@ export const PersonDetailView = ({
 }: PersonDetailViewProps) => {
   const repos = useRepos();
   const viewer = useViewer();
+  const ecosystems = useEcosystems();
   type AffiliationDraft = {
     organization_id: string;
     role_title: string;
@@ -154,7 +155,7 @@ export const PersonDetailView = ({
     .sort((left, right) => new Date(right.start_date).getTime() - new Date(left.start_date).getTime());
   const allAffiliations = getAllOrganizationAffiliations(person);
   const visibleAffiliations = allAffiliations.filter((affiliation) => affiliation.organization_id);
-  const ecosystem = ALL_ECOSYSTEMS.find(e => e.id === viewer.ecosystemId);
+  const ecosystem = findEcosystem(ecosystems, viewer.ecosystemId);
   const featureFlags = ecosystem?.settings?.feature_flags || {};
   const canAccessInteractions = featureFlags.interactions !== false;
   const isOwnProfile = viewer.personId === person.id;
