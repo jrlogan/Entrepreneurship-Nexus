@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AccountRequest, Ecosystem, Invite, Person, Organization, SystemRole } from '../../domain/types';
 import { Badge, Modal, FORM_LABEL_CLASS, FORM_INPUT_CLASS, FORM_SELECT_CLASS } from '../../shared/ui/Components';
-import { useRepos } from '../../data/AppDataContext';
+import { useEcosystems, useRepos } from '../../data/AppDataContext';
 import { loadEnums } from '../../domain/standards/loadStandards';
 import { isFirebaseEnabled } from '../../services/firebaseApp';
 import { queryCollection, whereEquals } from '../../services/firestoreClient';
 import { callHttpFunction } from '../../services/httpFunctionClient';
-import { ALL_ECOSYSTEMS } from '../../data/mockData';
+import { ecosystemName } from '../../domain/ecosystems/lookup';
 import { useAuthSession } from '../../app/useAuthSession';
 
 interface EditUserModalProps {
@@ -133,6 +133,7 @@ export const UserManagementView = ({
   onSelectOrganization?: (id: string) => void;
 }) => {
   const repos = useRepos();
+  const ecosystems = useEcosystems();
   const session = useAuthSession();
   const [editingUser, setEditingUser] = useState<Person | null>(null);
   const [pendingRequests, setPendingRequests] = useState<AccountRequest[]>([]);
@@ -178,7 +179,7 @@ export const UserManagementView = ({
     email: '',
     invited_role: 'eso_coach',
     organization_id: organizations[0]?.id || '',
-    ecosystem_id: session.viewer?.ecosystemId || ALL_ECOSYSTEMS[0]?.id || '',
+    ecosystem_id: session.viewer?.ecosystemId || ecosystems[0]?.id || '',
     note: '',
   });
 
@@ -207,7 +208,7 @@ export const UserManagementView = ({
     ? (derivedInviteEcosystemIds[0] || inviteForm.ecosystem_id)
     : inviteForm.ecosystem_id;
   const derivedInviteEcosystemLabel = derivedInviteEcosystemIds
-    .map((ecosystemId) => ALL_ECOSYSTEMS.find((ecosystem: Ecosystem) => ecosystem.id === ecosystemId)?.name || ecosystemId)
+    .map((ecosystemId) => ecosystemName(ecosystems, ecosystemId))
     .join(', ');
   const visibleInviteOrganizations = useMemo(() => {
     if (shouldLockInviteOrganization) {
@@ -447,7 +448,7 @@ export const UserManagementView = ({
                 <option value="eso_admin">ESO Admin</option>
               </select>
               <select className={FORM_SELECT_CLASS} value={inviteForm.ecosystem_id} onChange={(event) => setInviteForm({ ...inviteForm, ecosystem_id: event.target.value })} disabled={currentRole === 'eso_admin'}>
-                {ALL_ECOSYSTEMS.map((ecosystem) => (
+                {ecosystems.map((ecosystem) => (
                   <option key={ecosystem.id} value={ecosystem.id}>{ecosystem.name}</option>
                 ))}
               </select>
@@ -634,7 +635,7 @@ export const UserManagementView = ({
                     </td>
                     <td className="px-6 py-4 text-sm"><Badge color="yellow">{request.requested_role}</Badge></td>
                     <td className="px-6 py-4 text-sm text-gray-500">{organizations.find((organization) => organization.id === request.requested_organization_id)?.name || request.requested_organization_id}</td>
-                    <td className="px-6 py-4 text-sm text-gray-500">{ALL_ECOSYSTEMS.find((ecosystem: Ecosystem) => ecosystem.id === request.requested_ecosystem_id)?.name || request.requested_ecosystem_id}</td>
+                    <td className="px-6 py-4 text-sm text-gray-500">{ecosystemName(ecosystems, request.requested_ecosystem_id)}</td>
                     <td className="px-6 py-4 text-sm">
                       <div className="flex gap-3">
                         <button onClick={() => void handleApproveRequest(request)} className="font-medium text-emerald-700 hover:text-emerald-900">Approve</button>

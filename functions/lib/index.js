@@ -2616,6 +2616,10 @@ exports.getInviteSummary = (0, https_1.onRequest)({ invoker: 'public' }, async (
         invited_role: invite.invited_role,
         organization_id: invite.organization_id,
         ecosystem_id: invite.ecosystem_id,
+        // The invitee is not signed in yet and cannot read the network's config,
+        // so the name travels with the invite — otherwise the sign-up screen can
+        // only name networks that happen to be compiled into the web app.
+        ecosystem_name: await getEcosystemName(invite.ecosystem_id),
         status: invite.status,
         expires_at: invite.expires_at,
         note: invite.note || '',

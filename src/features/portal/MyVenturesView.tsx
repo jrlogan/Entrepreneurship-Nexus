@@ -2,9 +2,9 @@ import { TrustCenter } from './TrustCenter';
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { Person, Organization, Interaction, Referral, Service, Ecosystem } from '../../domain/types';
-import { ALL_ECOSYSTEMS } from '../../data/mockData';
 import { Card, Badge, Avatar, CompanyLogo, DemoLink, Modal } from '../../shared/ui/Components';
-import { useRepos, useViewer } from '../../data/AppDataContext';
+import { useEcosystems, useRepos, useViewer } from '../../data/AppDataContext';
+import { ecosystemName, findEcosystem } from '../../domain/ecosystems/lookup';
 import { EditOrgModal } from '../directory/OrgModals';
 import { SharingControls } from './SharingControls';
 import { NetworkChoicesCard } from './NetworkChoicesCard';
@@ -30,6 +30,7 @@ interface MyVenturesProps {
 export const MyVenturesView = ({ person, organizations, people, interactions, referrals, services, actingOrgId, onRefresh, onSelectOrganization, onCreateOrganization, currentEcosystem }: MyVenturesProps) => {
     const repos = useRepos();
     const viewer = useViewer();
+    const ecosystems = useEcosystems();
     
     // State for modal
     const [isSupportModalOpen, setIsSupportModalOpen] = useState(false);
@@ -61,7 +62,7 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
     };
 
     // Get ecosystem config
-    const ecosystem = currentEcosystem || ALL_ECOSYSTEMS.find(e => e.id === viewer.ecosystemId);
+    const ecosystem = currentEcosystem || findEcosystem(ecosystems, viewer.ecosystemId);
 
     // The networks this founder belongs to. Their activity is shown across all
     // of them, so the only place the network still matters to them is the
@@ -71,11 +72,10 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
         if (!ids.includes(viewer.ecosystemId)) ids.push(viewer.ecosystemId);
         return Array.from(new Set(ids)).map(id => ({
             id,
-            name: ALL_ECOSYSTEMS.find(e => e.id === id)?.name
-                || (id === currentEcosystem?.id ? currentEcosystem?.name : undefined)
-                || id,
+            name: (id === currentEcosystem?.id ? currentEcosystem?.name : undefined)
+                || ecosystemName(ecosystems, id),
         }));
-    }, [person.memberships, viewer.ecosystemId, currentEcosystem]);
+    }, [person.memberships, viewer.ecosystemId, currentEcosystem, ecosystems]);
     const featureFlags = ecosystem?.settings?.feature_flags || {};
     const supportSearchTerm = supportSearch.trim().toLowerCase();
 
@@ -526,7 +526,7 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
                             organizations={organizations}
                             referrals={referrals}
                             interactions={interactions}
-                            ecosystemName={currentEcosystem?.name || ALL_ECOSYSTEMS.find(e => e.id === viewer.ecosystemId)?.name || 'this ecosystem'}
+                            ecosystemName={currentEcosystem?.name || ecosystemName(ecosystems, viewer.ecosystemId, 'this ecosystem')}
                             availableEcosystems={myNetworks}
                             onChange={onRefresh}
                         />

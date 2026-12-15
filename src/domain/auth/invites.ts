@@ -32,6 +32,8 @@ export interface InviteSummary {
   invited_role: SystemRole;
   organization_id: string;
   ecosystem_id: string;
+  /** The network's name as the server knows it; null when it has no config document. */
+  ecosystem_name?: string | null;
   status: InviteStatus;
   expires_at: string;
   note?: string;

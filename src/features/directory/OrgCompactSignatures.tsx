@@ -12,10 +12,10 @@ import {
 import { classifySignature } from '../../domain/agreements/orgEnforcement';
 import { computeTextHash, getContent, type AgreementContent } from '../../domain/agreements/content';
 import { FirebaseOrgAgreementsRepo } from '../../data/repos/firebase/orgAgreements';
-import { ALL_ECOSYSTEMS } from '../../data/mockData';
+import { ecosystemName } from '../../domain/ecosystems/lookup';
 import { Card, Modal } from '../../shared/ui/Components';
 import { useAuthContext } from '../../app/AuthProvider';
-import { useViewer } from '../../data/AppDataContext';
+import { useEcosystems, useViewer } from '../../data/AppDataContext';
 import { isFirebaseEnabled } from '../../services/firebaseApp';
 
 const orgAgreementsRepo = new FirebaseOrgAgreementsRepo();
@@ -42,6 +42,7 @@ const formatDate = (iso: string): string => {
 
 export const OrgCompactSignatures: React.FC<Props> = ({ org }) => {
   const viewer = useViewer();
+  const ecosystems = useEcosystems();
   const { session } = useAuthContext();
   const [rows, setRows] = useState<SignatureRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,9 +50,9 @@ export const OrgCompactSignatures: React.FC<Props> = ({ org }) => {
 
   const ecosystemEntries = useMemo(() => {
     return (org.ecosystem_ids || [])
-      .map((id) => ({ id, name: ALL_ECOSYSTEMS.find((e) => e.id === id)?.name || id }))
+      .map((id) => ({ id, name: ecosystemName(ecosystems, id) }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [org.ecosystem_ids]);
+  }, [org.ecosystem_ids, ecosystems]);
 
   const loadSignatures = useCallback(async () => {
     if (!isFirebaseEnabled()) {

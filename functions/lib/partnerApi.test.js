@@ -317,6 +317,34 @@ const seed = async () => {
         assert.ok(indexDoc, 'Index entry must be created on link');
         assert.equal(indexDoc.entity_id, existingNexusId);
     });
+    (0, node_test_1.it)('gives a newly linked person a personal membership in the network', async () => {
+        const membership = await getDoc('person_memberships', `${existingNexusId}_${ECO_ID}_none`);
+        assert.equal(membership?.status, 'active');
+        assert.equal(membership?.system_role, 'entrepreneur');
+    });
+    (0, node_test_1.it)('does not turn a partner\'s own admin into an entrepreneur when they push themselves', async () => {
+        const personId = `staff_${Date.now()}`;
+        const email = `${personId}@example.com`;
+        await db.collection('people').doc(personId).set({
+            id: personId, first_name: 'Test', last_name: 'Admin', email, system_role: 'eso_admin', status: 'active',
+            primary_organization_id: MAKEHAVEN_ORG_ID, ecosystem_id: ECO_ID, ecosystem_ids: [ECO_ID], external_refs: [], tags: [],
+        });
+        await db.collection('person_memberships').doc(`${personId}_${ECO_ID}_${MAKEHAVEN_ORG_ID}`).set({
+            id: `${personId}_${ECO_ID}_${MAKEHAVEN_ORG_ID}`, person_id: personId, ecosystem_id: ECO_ID,
+            organization_id: MAKEHAVEN_ORG_ID, system_role: 'eso_admin', status: 'active', joined_at: new Date().toISOString(),
+        });
+        // What acceptInvite leaves behind for someone who signed up first.
+        await db.collection('person_memberships').doc(`${personId}_${ECO_ID}_none`).set({
+            id: `${personId}_${ECO_ID}_none`, person_id: personId, ecosystem_id: ECO_ID,
+            organization_id: '', system_role: 'entrepreneur', status: 'revoked', joined_at: new Date().toISOString(),
+        });
+        const { body } = await post('partnerUpsertPerson', {
+            external_ref: { source: 'makehaven_civicrm', id: personId },
+            ecosystem_id: ECO_ID, eso_org_id: MAKEHAVEN_ORG_ID, first_name: 'Test', last_name: 'Admin', email,
+        }, VALID_API_KEY);
+        assert.equal(body.action, 'linked', JSON.stringify(body));
+        assert.equal((await getDoc('person_memberships', `${personId}_${ECO_ID}_none`))?.status, 'revoked');
+    });
 });
 // ─────────────────────────────────────────────────────────────────────────────
 // partnerUpsertOrganization

@@ -1,3 +1,4 @@
+import { withoutRedundantPersonalMemberships } from '../../../domain/people/memberships';
 import type { Person, SystemRole } from '../../../domain/people/types';
 import type { EcosystemMembership } from '../../../domain/people/types';
 import { getDocument, setDocument, queryCollection, updateDocument, deleteDocument, whereEquals, whereIn } from '../../../services/firestoreClient';
@@ -39,7 +40,9 @@ const toPerson = (
   record: FirestorePersonRecord,
   memberships: FirestorePersonMembershipRecord[]
 ): Person => {
-  const activeMemberships = memberships.filter((membership) => membership.status === 'active');
+  const activeMemberships = withoutRedundantPersonalMemberships(
+    memberships.filter((membership) => membership.status === 'active')
+  );
   const primaryMembership = activeMemberships[0];
   const normalizedMemberships: EcosystemMembership[] = activeMemberships.map((membership) => ({
     ecosystem_id: membership.ecosystem_id,

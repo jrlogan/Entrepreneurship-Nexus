@@ -2,8 +2,8 @@ import { PartnerTrust, eligible } from '../referrals/PartnerTrust';
 
 import React, { useState, useEffect } from 'react';
 import { Organization, Person, Interaction, Referral, Service, Ecosystem } from '../../domain/types';
-import { ALL_ECOSYSTEMS } from '../../data/mockData';
-import { useRepos, useViewer } from '../../data/AppDataContext';
+import { useEcosystems, useRepos, useViewer } from '../../data/AppDataContext';
+import { findEcosystem } from '../../domain/ecosystems/lookup';
 import { Card, Badge, CompanyLogo, InfoBanner, Modal, FORM_TEXTAREA_CLASS, FORM_INPUT_CLASS, FORM_LABEL_CLASS, FORM_SELECT_CLASS } from '../../shared/ui/Components';
 import { viewerHasCapability } from '../../domain/access/policy';
 import { notesHidden, detailsHidden } from '../../domain/access/recordAccess';
@@ -54,6 +54,7 @@ export const OrganizationDetailView = ({
 }: OrganizationDetailViewProps) => {
     const repos = useRepos();
     const viewer = useViewer();
+    const ecosystems = useEcosystems();
     const [activeTab, setActiveTab] = useState(initialTab || 'overview');
     const [showAllEvents, setShowAllEvents] = useState(false);
     const [showPrivacyHelp, setShowPrivacyHelp] = useState(false);
@@ -118,7 +119,7 @@ export const OrganizationDetailView = ({
     const isOrgOwner = !!viewerOrgMembership && (viewer.role === 'entrepreneur' || isFounderLikeRole(viewerOrgMembership.role));
     const isOwnOrganization = viewer.orgId === org.id || isOrgOwner;
     const isEntrepreneurViewer = viewer.role === 'entrepreneur';
-    const ecosystem = currentEcosystem || ALL_ECOSYSTEMS.find((candidate) => candidate.id === viewer.ecosystemId);
+    const ecosystem = currentEcosystem || findEcosystem(ecosystems, viewer.ecosystemId);
     const featureFlags = ecosystem?.settings?.feature_flags || {};
     const canAccessInteractions = featureFlags.interactions !== false;
     const canRequestSupport = isEntrepreneurViewer && eligible(org) && !isOwnOrganization;

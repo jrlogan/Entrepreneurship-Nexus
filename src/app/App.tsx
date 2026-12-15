@@ -812,7 +812,7 @@ const App = () => {
   }
 
   return (
-    <AppDataProvider repos={repos} viewer={viewerContext}>
+    <AppDataProvider repos={repos} viewer={viewerContext} ecosystems={availableEcosystemList}>
       <AppShell
         user={activeUser}
         actingOrganizationName={myOrganization?.name || null}

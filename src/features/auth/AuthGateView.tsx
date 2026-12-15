@@ -94,6 +94,9 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const inviteEcosystem = inviteSummary?.ecosystem_id
     ? displayEcosystems.find((ecosystem) => ecosystem.id === inviteSummary.ecosystem_id) || null
     : null;
+  // The server's name wins: it knows every network, while this screen (shown
+  // before sign-in) only knows the sample networks compiled into the app.
+  const inviteEcosystemName = inviteSummary?.ecosystem_name?.trim() || inviteEcosystem?.name || '';
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const ESO_ROLES = new Set(['eso_staff', 'eso_admin', 'eso_coach']);
   const requiredAgreementType: AgreementType = inviteSummary && ESO_ROLES.has(inviteSummary.invited_role)
@@ -468,10 +471,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     <div className="mt-1 text-sm text-slate-300">Entrepreneurs can sign up directly. Invites are used when someone needs access tied to a specific organization or role.</div>
                   </div>
                 </div>
-                {(inviteEcosystem || inviteOrganization) && (
+                {(inviteEcosystemName || inviteOrganization) && (
                   <div className="rounded-2xl border border-indigo-400/20 bg-indigo-400/10 p-4 text-sm text-indigo-50">
                     <div className="font-semibold text-white">Invite scope</div>
-                    {inviteEcosystem && <div className="mt-1">Ecosystem: <strong>{inviteEcosystem.name}</strong></div>}
+                    {inviteEcosystemName && <div className="mt-1">Ecosystem: <strong>{inviteEcosystemName}</strong></div>}
                     {inviteOrganization && <div className="mt-1">Organization: <strong>{inviteOrganization.name}</strong></div>}
                   </div>
                 )}
@@ -544,7 +547,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                       <input className="rounded border border-slate-300 px-3 py-2 sm:col-span-2" type="password" placeholder="Password" value={signupForm.password} onChange={(event) => setSignupForm({ ...signupForm, password: event.target.value })} />
                       <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 sm:col-span-2 text-slate-700">
                         <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Ecosystem</div>
-                        <div className="mt-1">{inviteEcosystem?.name || effectiveEcosystemId}</div>
+                        <div className="mt-1">{inviteEcosystemName || effectiveEcosystemId}</div>
                       </div>
                     </div>
                     <div className="mt-4">
@@ -765,7 +768,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                       {inviteToken ? (
                         <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 sm:col-span-2 text-slate-700">
                           <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Ecosystem</div>
-                          <div className="mt-1">{inviteEcosystem?.name || effectiveEcosystemId}</div>
+                          <div className="mt-1">{inviteEcosystemName || effectiveEcosystemId}</div>
                         </div>
                       ) : (
                         <select className="rounded border border-slate-300 px-3 py-2 sm:col-span-2" value={signupForm.ecosystem_id} onChange={(event) => setSignupForm({ ...signupForm, ecosystem_id: event.target.value })}>
