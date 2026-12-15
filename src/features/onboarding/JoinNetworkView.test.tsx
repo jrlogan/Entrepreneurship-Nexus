@@ -58,3 +58,25 @@ it('ignores partner URL overrides for staff and shows a retry when their organiz
   view.rerender(<JoinNetworkView {...props} role="eso_admin" organizations={[]}/>);
   expect(screen.getByText('Retry')).toBeTruthy();
 });
+
+it('opens the selected partner guide with one click even when an earlier status arrives late', async () => {
+  const { FirebaseOrgAgreementsRepo } = await import('../../data/repos/firebase/orgAgreements');
+  const { useJoiningNavigation } = await import('../../app/useJoiningNavigation');
+  const { ORG_REQUIRED_AGREEMENTS } = await import('../../domain/agreements/types');
+  const read = vi.spyOn(FirebaseOrgAgreementsRepo.prototype,'getForOrg').mockResolvedValue(
+    ORG_REQUIRED_AGREEMENTS.map(type => ({
+      id:type, org_id:'other', ecosystem_id:'local', agreement_type:type, version:AGREEMENT_VERSIONS[type],
+      signed_at:'2026-01-01', signed_by_uid:'admin', signed_by_person_id:'admin', signed_by_name:'Admin', signed_by_role:'platform_admin' as const,
+    })));
+  function Entry() {
+    const [guide,setGuide] = React.useState('');
+    useJoiningNavigation(guide ? 'integration' : 'join_network', !!guide, () => setGuide(''), props.onRetry);
+    return guide ? <h1>Guide for {guide}</h1> :
+      <JoinNetworkView {...props} requestedId="other" onOpenIntegrationGuide={setGuide}/>;
+  }
+  try {
+    render(<Entry/>);
+    fireEvent.click(await screen.findByText('Open the integration guide'));
+    expect(screen.getByRole('heading',{name:'Guide for other'})).toBeTruthy();
+  } finally { read.mockRestore(); }
+});

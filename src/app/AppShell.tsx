@@ -73,6 +73,10 @@ export const AppShell: React.FC<AppShellProps> = ({
     feedbackContext,
     children
 }) => {
+  const main = React.useRef<HTMLElement>(null);
+  React.useLayoutEffect(() => {
+    if (view === 'integration' && main.current) main.current.scrollTop = 0;
+  }, [view]);
   const [isEcoDropdownOpen, setIsEcoDropdownOpen] = useState(false);
   const [isActingOrgDropdownOpen, setIsActingOrgDropdownOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -569,7 +573,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </aside>
 
         {/* Main Content */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-8">
+        <main ref={main} className="flex-1 overflow-y-auto p-4 md:p-8">
            {children}
         </main>
         

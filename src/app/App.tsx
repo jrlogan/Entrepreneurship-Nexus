@@ -70,6 +70,7 @@ import { getViewerSignatureStatus } from '../domain/agreements/orgEnforcement';
 // App Shell
 import { AppShell } from './AppShell';
 import { ViewMode } from './types';
+import { useJoiningNavigation } from './useJoiningNavigation';
 import { CONFIG } from './config';
 import { useAuthContext } from './AuthProvider';
 import type { InviteSummary } from '../domain/auth/invites';
@@ -419,8 +420,6 @@ const App = () => {
   }, [activeUser, currentOrgId, currentRole, currentEcosystemId]);
 
 
-  const sentAdminToOnboarding = React.useRef(false);
-
   useEffect(() => {
     if (!session.authUser) {
       setIsResolvingAuthPerson(false);
@@ -603,23 +602,25 @@ const App = () => {
   // Has the acting organization signed the network's agreements here? Until
   // it has, the server shows it only its own records and issues no API key;
   // its staff see a banner and its admin is taken to the joining steps.
-  const [orgSignature, setOrgSignature] = useState<'unknown' | 'signed' | 'unsigned'>('unknown');
+  const [signature, setSignature] = useState<{ scope: string; status: 'signed' | 'unsigned' } | null>(null);
   const [signatureVersion, setSignatureVersion] = useState(0);
+  const tier = membershipTierOf(myOrganization);
+  const signatureScope = JSON.stringify([activeUser?.id, currentOrgId, currentEcosystemId, tier, signatureVersion]);
+  const orgSignature = signature?.scope === signatureScope ? signature.status : 'unknown';
   const isEsoRole = ['eso_admin', 'eso_staff', 'eso_coach'].includes(currentRole);
   useEffect(() => {
     // Platform admins acting for a support organization get the same check,
     // so the operator's own organization can join like any partner.
-    if (!(isEsoRole || isPlatformAdmin) || !currentOrgId) {
-      setOrgSignature('unknown');
+    if (!(isEsoRole || isPlatformAdmin) || !currentOrgId || !myOrganization) {
+      setSignature(null);
       return;
     }
     let cancelled = false;
-    const tier = membershipTierOf(myOrganization);
     getViewerSignatureStatus({ viewerOrgId: currentOrgId, ecosystemId: currentEcosystemId, tier })
-      .then((status) => { if (!cancelled) setOrgSignature(status.signed ? 'signed' : 'unsigned'); })
-      .catch(() => { if (!cancelled) setOrgSignature('unknown'); });
+      .then((status) => { if (!cancelled) setSignature({ scope: signatureScope, status: status.signed ? 'signed' : 'unsigned' }); })
+      .catch(() => { if (!cancelled) setSignature(null); });
     return () => { cancelled = true; };
-  }, [isEsoRole, isPlatformAdmin, currentOrgId, currentEcosystemId, signatureVersion, myOrganization]);
+  }, [isEsoRole, isPlatformAdmin, currentOrgId, currentEcosystemId, signatureScope, tier, myOrganization]);
   const actingOrganizations = useMemo(
     () => activeOrganizationAffiliations.map((affiliation) => ({
       ...affiliation,
@@ -727,18 +728,12 @@ const App = () => {
     activeUser,
   ]);
 
-  useEffect(() => {
-    if (sentAdminToOnboarding.current) return;
-    // Organization admins are taken to the joining steps; a platform admin
-    // acting for a support organization (the operator's own org) is too.
-    if ((currentRole === 'eso_admin' || (isPlatformAdmin && !!myOrganization?.roles.includes('eso'))) && orgSignature === 'unsigned') {
-      sentAdminToOnboarding.current = true;
-      if (view !== 'join_network') {
-        setSelectedOrgId(null);
-        setView('join_network');
-      }
-    }
-  }, [currentRole, orgSignature, view, isPlatformAdmin, myOrganization]);
+  const deferDirectoryRefresh = useJoiningNavigation(
+    view,
+    orgSignature === 'unsigned' && (currentRole === 'eso_admin' || (isPlatformAdmin && !!myOrganization?.roles.includes('eso'))),
+    () => { setSelectedOrgId(null); setView('join_network'); },
+    refreshData,
+  );
 
   const shouldShowAuthLoading = shouldRequireAuth && (
     session.status === 'loading' ||
@@ -892,7 +887,11 @@ const App = () => {
                  ecosystem={currentEcosystem}
                  person={activeUser}
                  role={currentRole}
-                 onSigned={() => { setSignatureVersion((v) => v + 1); repos.networkView.invalidate(); refreshData(); }}
+                 onSigned={() => {
+                   repos.networkView.invalidate();
+                   deferDirectoryRefresh();
+                   setSignatureVersion(v => v + 1);
+                 }}
                  onOpenIntegrationGuide={orgId => {
                    if (isPlatformAdmin && orgId !== currentOrgId) switchActingOrg(orgId);
                    handleNavigate('integration');
@@ -961,6 +960,7 @@ const App = () => {
                ) : null
            )}
            {view === 'integration' && canAccessIntegrationGuide && (
+               loadingOrganizations ? <p role="status">Loading integration guide…</p> :
                <IntegrationGuideView
                  organization={myOrganization}
                  ecosystem={currentEcosystem}
