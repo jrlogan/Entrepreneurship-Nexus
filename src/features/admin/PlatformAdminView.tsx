@@ -244,7 +244,7 @@ export const PlatformAdminView = ({ onNavigate }: Props) => {
                 >
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-500 mb-1">
-                      <span className="font-medium text-gray-700">{item.person_name || 'Unknown'}</span>
+                      {item.person_name && <span className="font-medium text-gray-700">{item.person_name}</span>}
                       {item.role && <span>· {item.role.replace(/_/g, ' ')}</span>}
                       {item.org_name && <span>· {item.org_name}</span>}
                       {item.category && <strong>{item.category} · {item.app_version}</strong>}

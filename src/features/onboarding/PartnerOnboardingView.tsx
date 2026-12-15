@@ -132,7 +132,9 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
         {isDemo && <p className="mt-2 text-sm text-amber-700">Demo — signatures here are not recorded.</p>}
       </div>
 
-      <PilotChecklist key={organization.id+ecosystem.id} storageKey={`pilot:${person.id}:${organization.id}:${ecosystem.id}`} signed={required.every(type=>signed[type])}/>
+      <PilotChecklist referralOnly={membershipTierOf(organization)==='referral_partner'}
+        key={`${person.id}:${organization.id}:${ecosystem.id}:${membershipTierOf(organization)}`}
+        storageKey={`pilot:${person.id}:${organization.id}:${ecosystem.id}:${membershipTierOf(organization)}`} signed={required.every(type=>signed[type])}/>
       <ol className="grid grid-cols-1 gap-2 sm:grid-cols-4">
         {['Welcome', ...required.map((t) => getContent(t).badge)].map((label, index) => {
           const type = index === 0 ? null : required[index - 1];
@@ -166,7 +168,7 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
           </p>
           <ul className="list-disc space-y-1 pl-5 text-gray-700">
             <li><strong>Sign {required.length} agreements</strong> for this network (about 10 minutes of reading). They are pilot versions the consortium can still revise; if they change, you will be asked to re-sign.</li>
-            <li><strong>Get your API key</strong> — issued only after signing.</li>
+            <li><strong>Keep your existing API key</strong> or request one after signing.</li>
             <li><strong>Connect your system</strong> using the integration guide. It is written so your developer, or an AI coding assistant, can follow it directly.</li>
           </ul>
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
@@ -181,7 +183,7 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
               Only an admin of {organization.name} can sign for the organization. You can read the agreements here; ask your admin to sign.
             </p>
           )}
-          <button type="button" onClick={() => setStep(1)} className="rounded-lg bg-[#8b1919] px-5 py-2.5 font-semibold text-white hover:bg-[#710a0a]">
+          <button type="button" onClick={() => setStep(required.findIndex(type=>!signed[type])+1 || 4)} className="rounded-lg bg-[#8b1919] px-5 py-2.5 font-semibold text-white hover:bg-[#710a0a]">
             Read the agreements
           </button>
         </div>
@@ -232,9 +234,11 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
         <div className="space-y-4 rounded-lg bg-white p-6 shadow-sm">
           <h2 className="text-xl font-semibold">{organization.name} has joined {ecosystem.name}</h2>
           <p className="text-gray-700">
-            All agreements are signed. Next, connect your system: the integration guide walks your developer — or their AI coding
-            assistant — through creating an API key, sending people and program participation, recording referrals, and adding the
-            consent block to your signup form.
+            All agreements are current for this network. Keep your existing key. Access resumes automatically once
+            all your networks are current and any administrator pauses have been lifted.
+            {membershipTierOf(organization)==='referral_partner'
+              ? ' You can receive and respond to approved referrals.'
+              : ' If this is your first connection, follow the integration guide to set up your system.'}
           </p>
           <button type="button" onClick={onOpenIntegrationGuide} className="rounded-lg bg-[#8b1919] px-5 py-2.5 font-semibold text-white hover:bg-[#710a0a]">
             Open the integration guide
@@ -245,11 +249,11 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
   );
 };
 
-function PilotChecklist({storageKey,signed}:{storageKey:string;signed:boolean}) {
+function PilotChecklist({storageKey,signed,referralOnly}:{storageKey:string;signed:boolean;referralOnly:boolean}) {
   const [done,setDone] = React.useState<number[]>(()=>{
     try { return JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch { return []; }
   });
-  const steps = ['Sign current agreements','Review your organization profile','Invite staff','Add three founders with consent','Send two referrals with permission','Receive a referral','Record an outcome','Ask a founder to review the Trust Center','Submit pilot feedback'];
+  const steps = ['Sign current agreements','Review your organization profile','Invite staff',...(referralOnly ? [] : ['Add three founders with consent','Send two referrals with permission']),'Receive a referral','Record an outcome','Ask a founder to review the Trust Center','Submit pilot feedback'];
   return <details className="rounded-lg border bg-white p-4">
     <summary className="cursor-pointer font-semibold">First 30 days · {done.length+Number(signed)} of {steps.length} complete</summary>
     <p className="my-2 text-sm">Optional pilot goals. Checkmarks are saved on this browser. Agreement status comes from Nexus.</p>

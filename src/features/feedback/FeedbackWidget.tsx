@@ -31,8 +31,7 @@ const saveFeedback = async (text: string, category: string, context: FeedbackCon
   if (db) {
     await addDoc(collection(db, 'feedback'), payload);
   } else {
-    // Fallback: log to console in demo/local mode
-    console.info('[Feedback submitted]', payload);
+    console.info('Feedback preview only');
   }
 };
 
@@ -71,7 +70,7 @@ export const FeedbackWidget: React.FC<FeedbackWidgetProps> = ({ context }) => {
   };
 
   const handleSubmit = async () => {
-    if (!text.trim()) return;
+    if (!text.trim() || status === 'saving') return;
     setStatus('saving');
     try {
       await saveFeedback(text.trim(), category, context);
