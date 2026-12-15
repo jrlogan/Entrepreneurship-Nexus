@@ -34,6 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.oidcLinkAccount = exports.oidcExchangeToken = exports.oidcGetProvider = exports.oidcGetProviders = exports.partnerRegisterOidcProvider = exports.partnerLogActivity = exports.partnerListReferrals = exports.partnerUpdateReferral = exports.partnerCreateReferral = exports.consentAccept = exports.getConsentSession = exports.partnerCreateConsentLink = exports.getConsentTerms = exports.onReferralWrittenDeliverWebhooks = exports.onInteractionCreatedDeliverWebhooks = exports.partnerUpsertParticipation = exports.partnerRegisterWebhook = exports.partnerGetPerson = exports.partnerUpsertOrganization = exports.ssoDomainMatchIsTrusted = exports.partnerUpsertPerson = exports.ensureConsentNotice = void 0;
+const pilotAccess_1 = require("./pilotAccess");
 const postmark_1 = require("./postmark");
 const trust_1 = require("./trust");
 const outreach_1 = require("./outreach");
@@ -183,6 +184,8 @@ const requireApiKey = async (req, res, db) => {
         res.status(401).json((0, environment_1.unrecognizedKeyError)(apiKey, (0, environment_1.environmentForProject)(projectId)));
         return null;
     }
+    if (!await (0, pilotAccess_1.integrationAllowed)(db, context.organization_id, res))
+        return null;
     return context;
 };
 const logAudit = async (db, action, actorId, details) => {
@@ -363,10 +366,14 @@ const deliverWebhooksForOrg = async (db, orgId, event, data) => {
     // Webhooks live in the /organizations/{orgId}/webhooks subcollection so
     // their signing secrets are not readable via an org doc read.
     const snap = await db.collection('organizations').doc(orgId).collection('webhooks').get();
-    if (snap.empty)
+    if (snap.empty || await (0, pilotAccess_1.integrationBlock)(db, orgId))
         return;
     const webhooks = snap.docs.map(d => d.data());
-    await Promise.allSettled(webhooks.map(wh => deliverToWebhook(wh, event, data)));
+    await Promise.allSettled(webhooks.filter(wh => wh.status === 'active' && (wh.events.includes(event) || wh.events.includes('*'))).map(async (wh) => {
+        const result = await deliverToWebhook(wh, event, data);
+        if (!result.ok)
+            await db.collection('pilot_webhook_failures').add({ created_at: new Date().toISOString() });
+    }));
 };
 // ─── Participation external ref index ────────────────────────────────────────
 /**
@@ -2418,6 +2425,8 @@ exports.oidcExchangeToken = (0, https_1.onRequest)({ invoker: 'public' }, async 
         return;
     }
     const provider = providerDoc.data();
+    if (!await (0, pilotAccess_1.integrationAllowed)(db, provider.organization_id, res))
+        return;
     // Exchange auth code for tokens at the ESO's token endpoint.
     let accessToken;
     try {
@@ -3015,6 +3024,8 @@ exports.oidcLinkAccount = (0, https_1.onRequest)({ invoker: 'public' }, async (r
         return;
     }
     const provider = providerDoc.data();
+    if (!await (0, pilotAccess_1.integrationAllowed)(db, provider.organization_id, res))
+        return;
     // Exchange auth code for access token (same as oidcExchangeToken).
     let accessToken;
     try {

@@ -413,7 +413,7 @@ const PERSON_CORE_FIELDS = ['id', 'first_name', 'last_name', 'email', 'avatar_ur
 /** The directory carries no contact details: an organization reaches a listed person through a referral. */
 const PERSON_DIRECTORY_FIELDS = ['id', 'first_name', 'last_name', 'avatar_url', 'organization_id', 'system_role'];
 
-const ORG_DIRECTORY_FIELDS = ['id', 'name', 'description', 'url', 'logo_url', 'roles', 'org_type', 'classification', 'tags', 'ecosystem_ids', 'support_offerings', 'status', 'tax_status'];
+const ORG_DIRECTORY_FIELDS = ['id', 'name', 'description', 'url', 'logo_url', 'roles', 'org_type', 'classification', 'tags', 'ecosystem_ids', 'support_offerings', 'status', 'tax_status', 'requires_founder_approval'];
 
 // ---------------------------------------------------------------------------
 // The view

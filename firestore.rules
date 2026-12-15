@@ -13,9 +13,20 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/people/$(request.auth.uid));
     }
 
+    function suspendedOrg(id) {
+      return id != null && id != '' && exists(/databases/$(database)/documents/partner_controls/$(id)) &&
+        get(/databases/$(database)/documents/partner_controls/$(id)).data.get('suspended', false);
+    }
+
+    function suspendedStaff(person) {
+      let org = person.get('organization_id', '');
+      return person.get('system_role', '') in ['eso_admin','eso_staff','eso_coach'] &&
+        suspendedOrg(org != '' && org != null ? org : person.get('primary_organization_id', ''));
+    }
+
     function hasPersonDoc() {
       return isAuthenticated() &&
-        exists(/databases/$(database)/documents/people/$(request.auth.uid));
+        exists(/databases/$(database)/documents/people/$(request.auth.uid)) && !suspendedStaff(personDoc().data);
     }
 
     function currentSystemRole() {
@@ -41,7 +52,7 @@ service cloud.firestore {
     }
 
     function isNetworkAdmin() {
-      return isPlatformAdmin() || isEcosystemManager();
+      return currentSystemRole() in ['platform_admin', 'ecosystem_manager'];
     }
 
     function isEsoOperator() {
@@ -72,44 +83,25 @@ service cloud.firestore {
     // ecosystems they actually hold a membership in.
     function inCallerEcosystem(ecosystemId) {
       return isPlatformAdmin() || (
-        hasPersonDoc() && ecosystemId in personEcosystemIds()
+        ecosystemId in personEcosystemIds()
       );
-    }
-
-    function isReceivingOrgMember(referral) {
-      return isEsoOperator() &&
-        currentOrgId() != null &&
-        referral.receiving_org_id == currentOrgId();
-    }
-
-    function isReferringOrgMember(referral) {
-      return isEsoOperator() &&
-        currentOrgId() != null &&
-        referral.referring_org_id == currentOrgId();
-    }
-
-    function isSubjectOrgMember(referral) {
-      return hasPersonDoc() &&
-        currentOrgId() != null &&
-        referral.subject_org_id == currentOrgId();
     }
 
     function canCreateReferral() {
-      return isNetworkAdmin() || (
-        hasPersonDoc() &&
-        currentOrgId() != null &&
-        (
-          request.resource.data.referring_org_id == currentOrgId() ||
-          request.resource.data.subject_org_id == currentOrgId()
-        )
-      );
+      let org = currentOrgId();
+      return org != null && request.resource.data.referring_org_id == org &&
+        request.resource.data.subject_org_id == org;
     }
 
-    function canManageReferral(referral) {
-      return isNetworkAdmin() ||
-        isReceivingOrgMember(referral) ||
-        isReferringOrgMember(referral) ||
-        isSubjectOrgMember(referral);
+    function canManageReferral(referral, decision) {
+      let org = currentOrgId();
+      let role = currentSystemRole();
+      let staff = role in ['eso_admin','eso_staff','eso_coach'];
+      return role in ['platform_admin','ecosystem_manager'] || (org != null && (
+        (staff && referral.receiving_org_id == org) ||
+        (!decision && (referral.get('subject_org_id', null) == org ||
+          (staff && referral.referring_org_id == org)))
+      ));
     }
 
     function isOwnAccountRequest(requestId) {
@@ -200,7 +192,7 @@ service cloud.firestore {
         currentOrgId() != null &&
         (currentOrgId() in resource.data.managed_by_ids) &&
         request.resource.data.managed_by_ids == resource.data.managed_by_ids &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['membership_tier', 'tax_status']);
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['membership_tier', 'tax_status', 'requires_founder_approval']);
     }
 
     // Support organizations (ESOs, funders, resource providers) are public
@@ -269,18 +261,17 @@ service cloud.firestore {
       allow create: if canCreateReferral() && inCallerEcosystem(request.resource.data.ecosystem_id) &&
         request.resource.data.status == 'pending' &&
         request.resource.data.referring_org_id != request.resource.data.receiving_org_id &&
-        request.resource.data.referring_org_id == currentOrgId() &&
-        request.resource.data.subject_org_id == currentOrgId() &&
+        !suspendedOrg(request.resource.data.receiving_org_id) &&
         request.resource.data.subject_person_id == request.auth.uid &&
         request.resource.data.get('intake_type', '') in ['self_introduction', 'access_request'];
-      allow update: if canManageReferral(resource.data) && inCallerEcosystem(resource.data.ecosystem_id) &&
+      allow update: if canManageReferral(resource.data, request.resource.data.status != resource.data.status) && inCallerEcosystem(resource.data.ecosystem_id) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'referring_org_id', 'receiving_org_id', 'subject_person_id', 'subject_org_id', 'ecosystem_id', 'entrepreneur_agreed', 'founder_approved_at', 'intake_type'
         ]) && (request.resource.data.status == resource.data.status ||
-          ((isReceivingOrgMember(resource.data) || isNetworkAdmin()) &&
+          (
            ((resource.data.status == 'pending' && request.resource.data.status in ['accepted', 'rejected']) ||
             (resource.data.status == 'accepted' && request.resource.data.status == 'completed'))));
-      allow delete: if canManageReferral(resource.data) && inCallerEcosystem(resource.data.ecosystem_id);
+      allow delete: if canManageReferral(resource.data, false) && inCallerEcosystem(resource.data.ecosystem_id);
     }
 
     match /interactions/{interactionId} {
@@ -454,7 +445,8 @@ service cloud.firestore {
         (isEsoOperator() && currentOrgId() != null && resource.data.org_id == currentOrgId())
       );
 
-      allow create: if isAuthorizedSignerForOrg(request.resource.data.org_id);
+      allow create: if isAuthorizedSignerForOrg(request.resource.data.org_id) &&
+        acceptanceId == request.resource.data.org_id + '_' + request.resource.data.ecosystem_id + '_' + request.resource.data.agreement_type;
 
       // Update is used to add revoked_* fields and to re-sign at a new
       // version. The scope keys (org_id, ecosystem_id, agreement_type)

@@ -1,3 +1,4 @@
+import { AGREEMENT_VERSIONS, ORG_REQUIRED_AGREEMENTS } from './agreements/content';
 /**
  * Integration tests for the Partner API (partnerApi.ts).
  *
@@ -89,6 +90,13 @@ const VALID_API_KEY    = 'test-api-key-abc123';
 const seed = async () => {
   const { status, body } = await post('seedLocalReferenceData', {});
   assert.equal(status, 200, `Seed failed: ${JSON.stringify(body)}`);
+  const orgId = MAKEHAVEN_ORG_ID;
+  for (const type of ORG_REQUIRED_AGREEMENTS) {
+    await db.collection('org_agreement_acceptances').doc(`${orgId}_${ECO_ID}_${type}`).set({
+      org_id: orgId, ecosystem_id: ECO_ID, agreement_type: type, version: AGREEMENT_VERSIONS[type], signed_at: new Date().toISOString(),
+    });
+  }
+
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

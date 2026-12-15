@@ -30,6 +30,9 @@ async function reserveMail(db, email, org, type, now = Date.now()) {
     const token = (0, node_crypto_1.randomBytes)(32).toString('hex');
     const allowed = await db.runTransaction(async (tx) => {
         const [to, from, preference] = await tx.getAll(target, source, db.collection('outreach_preferences').doc(recipient));
+        const global = await tx.get(db.doc('pilot_settings/global'));
+        if (global.get('mail_paused') || (org && (await tx.get(db.collection('partner_controls').doc(org))).get('suspended')))
+            return false;
         const recent = (snap) => (snap.get('attempts') || []).filter(row => row.at > now - day);
         const inbox = recent(to);
         const outbox = recent(from);

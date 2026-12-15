@@ -36,5 +36,5 @@ export const getOrgSignatureStatus = async (
     db.collection('org_agreement_acceptances').doc(`${orgId}_${ecosystemId}_${type}`)
   );
   const snaps = await db.getAll(...refs);
-  return evaluateOrgSignatures(snaps.filter((snap) => snap.exists).map((snap) => snap.data() || {}), tier);
+  return evaluateOrgSignatures(snaps.filter((snap) => snap.exists && snap.get("org_id") === orgId && snap.get("ecosystem_id") === ecosystemId && snap.id === `${orgId}_${ecosystemId}_${snap.get("agreement_type")}`).map((snap) => snap.data() || {}), tier);
 };

@@ -34,6 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getNetworkStats = exports.getNetworkView = exports.loadNetworkData = exports.resolveViewer = void 0;
+const pilotAccess_1 = require("../pilotAccess");
 const trust_1 = require("../trust");
 const outreach_1 = require("../outreach");
 /**
@@ -103,6 +104,8 @@ const resolveViewer = async (db, uid, ecosystemId, requestedOrgId) => {
     if (!VIEWER_ROLES.includes(role))
         return null;
     const isStaff = ['eso_admin', 'eso_staff', 'eso_coach'].includes(role);
+    if (isStaff && await (0, pilotAccess_1.paused)(db, orgId))
+        return null;
     const signature = isStaff && orgId ? await (0, orgSignatures_1.getOrgSignatureStatus)(db, orgId, ecosystemId) : null;
     const orgHasSigned = signature ? signature.signed : true;
     return { personId: uid, orgId: orgId || null, role, ecosystemId, orgHasSigned, ...(signature ? { orgTier: signature.tier } : {}) };

@@ -16,22 +16,16 @@ interface FeedbackWidgetProps {
   context: FeedbackContext;
 }
 
-const saveFeedback = async (text: string, context: FeedbackContext) => {
+const saveFeedback = async (text: string, category: string, context: FeedbackContext) => {
   const db = getFirestoreDb();
   const payload = {
-    text,
+    text, category, app_version: import.meta.env.VITE_APP_VERSION,
     created_at: new Date().toISOString(),
     person_id: context.personId || null,
-    person_name: context.personName || null,
     role: context.role || null,
     org_id: context.orgId || null,
-    org_name: context.orgName || null,
     ecosystem_id: context.ecosystemId || null,
     current_view: context.currentView || null,
-    url: window.location.href,
-    screen_width: window.innerWidth,
-    screen_height: window.innerHeight,
-    user_agent: navigator.userAgent,
   };
 
   if (db) {
@@ -45,6 +39,7 @@ const saveFeedback = async (text: string, context: FeedbackContext) => {
 export const FeedbackWidget: React.FC<FeedbackWidgetProps> = ({ context }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [showNudge, setShowNudge] = useState(false);
+  const [category,setCategory] = useState("Something broke");
   const [text, setText] = useState('');
   const [status, setStatus] = useState<'idle' | 'saving' | 'done' | 'error'>('idle');
   const nudgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -79,7 +74,7 @@ export const FeedbackWidget: React.FC<FeedbackWidgetProps> = ({ context }) => {
     if (!text.trim()) return;
     setStatus('saving');
     try {
-      await saveFeedback(text.trim(), context);
+      await saveFeedback(text.trim(), category, context);
       setStatus('done');
       setText('');
       setTimeout(() => {
@@ -130,7 +125,11 @@ export const FeedbackWidget: React.FC<FeedbackWidgetProps> = ({ context }) => {
               </div>
             ) : (
               <>
-                <textarea
+                <select className="w-full rounded border p-2 text-sm" aria-label="Feedback type" value={category} onChange={e=>setCategory(e.target.value)}>
+                  {['Something broke','Something is confusing','Unwanted contact','Idea'].map(name=><option key={name}>{name}</option>)}
+                </select>
+                <p className="my-2 text-xs text-gray-600">Leave out names, email addresses and private links. Reporting here does not block a sender.</p>
+                <textarea maxLength={2000}
                   ref={textareaRef}
                   className="w-full rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-800 placeholder-gray-400 focus:border-indigo-400 focus:ring-1 focus:ring-indigo-300 focus:outline-none resize-none"
                   rows={4}

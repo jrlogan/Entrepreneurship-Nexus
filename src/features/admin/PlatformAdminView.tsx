@@ -69,6 +69,8 @@ interface Props {
 }
 
 interface FeedbackItem {
+  category?: string;
+  app_version?: string;
   _id: string;
   created_at: string;
   person_name: string | null;
@@ -87,8 +89,8 @@ interface FeedbackItem {
 }
 
 const downloadFeedbackCsv = (items: FeedbackItem[]) => {
-  const cols = ['created_at', 'person_name', 'role', 'org_name', 'current_view', 'text', 'url', 'resolved', 'screen_width', 'screen_height', 'person_id', 'org_id', 'ecosystem_id', 'user_agent'];
-  const escape = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const cols = ['created_at','category','app_version','role','current_view','text','resolved'];
+  const escape = (v: unknown) => `"${String(v ?? '').replace(/^([\s]*[=+@-])/, "'$1").replace(/"/g, '""')}"`;
   const csv = [cols.join(','), ...items.map(r => cols.map(c => escape((r as unknown as Record<string, unknown>)[c])).join(','))].join('\n');
   const blob = new Blob([csv], { type: 'text/csv' });
   const url = URL.createObjectURL(blob);
@@ -245,6 +247,7 @@ export const PlatformAdminView = ({ onNavigate }: Props) => {
                       <span className="font-medium text-gray-700">{item.person_name || 'Unknown'}</span>
                       {item.role && <span>· {item.role.replace(/_/g, ' ')}</span>}
                       {item.org_name && <span>· {item.org_name}</span>}
+                      {item.category && <strong>{item.category} · {item.app_version}</strong>}
                       {item.current_view && <span>· view: {item.current_view}</span>}
                       <span>· {item.created_at ? new Date(item.created_at).toLocaleString() : '—'}</span>
                     </div>

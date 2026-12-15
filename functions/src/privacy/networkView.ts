@@ -1,3 +1,4 @@
+import { paused } from '../pilotAccess';
 import { recordAccess, blocked } from '../trust';
 import { mailbox } from '../outreach';
 /**
@@ -88,6 +89,7 @@ export const resolveViewer = async (
   if (!VIEWER_ROLES.includes(role)) return null;
 
   const isStaff = ['eso_admin', 'eso_staff', 'eso_coach'].includes(role);
+  if (isStaff && await paused(db, orgId)) return null;
   const signature = isStaff && orgId ? await getOrgSignatureStatus(db, orgId, ecosystemId) : null;
   const orgHasSigned = signature ? signature.signed : true;
 

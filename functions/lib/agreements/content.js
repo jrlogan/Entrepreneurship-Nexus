@@ -18,7 +18,7 @@ exports.MEMBERSHIP_TIER_LABELS = {
     member: 'Member',
     referral_partner: 'Referral partner',
 };
-const membershipTierOf = (org) => org?.membership_tier === 'referral_partner' ? 'referral_partner' : 'member';
+const membershipTierOf = (org) => (org?.membership_tier ?? org?._membership_tier) === 'referral_partner' ? 'referral_partner' : 'member';
 exports.membershipTierOf = membershipTierOf;
 exports.AGREEMENT_VERSIONS = {
     // Pilot versions: the text the pilot partners and their entrepreneurs

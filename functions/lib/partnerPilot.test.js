@@ -101,6 +101,8 @@ const seed = async () => {
         status: 'active',
         created_at: new Date().toISOString(),
     });
+    await signOrg(ORG_A);
+    await signOrg(ORG_B);
 };
 const pushPerson = (apiKey, orgId, id, email, extra = {}) => call('POST', 'partnerUpsertPerson', {
     external_ref: { source: 'crm', id },
@@ -371,6 +373,8 @@ const signOrg = async (orgId) => {
     let personId = '';
     (0, node_test_1.before)(async () => {
         await seed();
+        for (const type of content_1.ORG_REQUIRED_AGREEMENTS)
+            await db.collection("org_agreement_acceptances").doc(`${ORG_B}_${ECO_ID}_${type}`).delete();
         staffB = await signUp(`staff-b-${Date.now()}@partner-b.example.org`);
         await db.collection('people').doc(staffB.uid).set({
             id: staffB.uid, auth_uid: staffB.uid, first_name: 'Bea', last_name: 'Staff', email: 'bea@partner-b.example.org',

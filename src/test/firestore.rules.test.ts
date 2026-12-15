@@ -361,3 +361,13 @@ describe('ecosystems collection', () => {
     }));
   });
 });
+
+it('suspension blocks partner records and staff cannot undo it', async () => {
+  const staff = authed('staff_a');
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'partner_controls/'+ORG_A), { suspended: true });
+  });
+  await assertFails(getDoc(doc(staff, 'referrals/ref_a_to_b')));
+  await assertFails(setDoc(doc(staff, 'partner_controls/'+ORG_A), { suspended: false }));
+  await assertFails(setDoc(doc(staff, 'pilot_settings/global'), { mail_paused: false }));
+});

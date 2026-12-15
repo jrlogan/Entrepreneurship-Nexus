@@ -74,7 +74,7 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
     );
 
     const recipient = targetOrgs.find(o => o.id === receivingOrgId);
-    const needsApproval = recipient?.tax_status === 'for_profit' || recipient?.membership_tier === 'referral_partner'
+    const needsApproval = (recipient as { requires_founder_approval?: boolean })?.requires_founder_approval || recipient?.tax_status === 'for_profit' || recipient?.membership_tier === 'referral_partner'
         || (recipient as { _membership_tier?: string } | undefined)?._membership_tier === 'referral_partner';
     const [saving, setSaving] = useState(false);
     const handleSave = async () => {

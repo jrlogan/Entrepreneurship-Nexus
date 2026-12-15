@@ -66,6 +66,8 @@ const seed = async () => {
     status: 'active',
     created_at: new Date().toISOString(),
   });
+  await signOrg(ORG_A);
+  await signOrg(ORG_B);
 };
 
 const pushPerson = (apiKey: string, orgId: string, id: string, email: string, extra: object = {}) =>
@@ -373,6 +375,7 @@ describe('getNetworkView — what a partner sees', () => {
 
   before(async () => {
     await seed();
+    for (const type of ORG_REQUIRED_AGREEMENTS) await db.collection("org_agreement_acceptances").doc(`${ORG_B}_${ECO_ID}_${type}`).delete();
     staffB = await signUp(`staff-b-${Date.now()}@partner-b.example.org`);
     await db.collection('people').doc(staffB.uid).set({
       id: staffB.uid, auth_uid: staffB.uid, first_name: 'Bea', last_name: 'Staff', email: 'bea@partner-b.example.org',

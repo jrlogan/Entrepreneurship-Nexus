@@ -1,28 +1,4 @@
 "use strict";
-/**
- * Integration tests for the Partner API (partnerApi.ts).
- *
- * Tests the full HTTP contract of each endpoint against the Firebase emulator:
- *   - partnerUpsertPerson   (create / update / link-by-email flows)
- *   - partnerUpsertOrganization
- *   - partnerGetPerson      (privacy scoping — only calling org's refs returned)
- *   - partnerRegisterWebhook
- *   - Missing / wrong API key → 401
- *   - Invalid bodies → 400
- *
- * Prerequisites: Firebase emulator must be running.
- *   firebase emulators:start --only firestore,functions
- *
- * Run with:
- *   npm run test:integration
- *
- * Notes:
- *   - Tests run sequentially (node:test). Emulator state persists between tests
- *     in the same describe block intentionally so we can assert on created docs.
- *   - The `seedLocalReferenceData` function must exist in your deployed functions
- *     and create the org_makehaven org with its api_keys subcollection before
- *     each suite (validateApiKey resolves keys via collectionGroup('api_keys')).
- */
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
     var desc = Object.getOwnPropertyDescriptor(m, k);
@@ -57,6 +33,31 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+const content_1 = require("./agreements/content");
+/**
+ * Integration tests for the Partner API (partnerApi.ts).
+ *
+ * Tests the full HTTP contract of each endpoint against the Firebase emulator:
+ *   - partnerUpsertPerson   (create / update / link-by-email flows)
+ *   - partnerUpsertOrganization
+ *   - partnerGetPerson      (privacy scoping — only calling org's refs returned)
+ *   - partnerRegisterWebhook
+ *   - Missing / wrong API key → 401
+ *   - Invalid bodies → 400
+ *
+ * Prerequisites: Firebase emulator must be running.
+ *   firebase emulators:start --only firestore,functions
+ *
+ * Run with:
+ *   npm run test:integration
+ *
+ * Notes:
+ *   - Tests run sequentially (node:test). Emulator state persists between tests
+ *     in the same describe block intentionally so we can assert on created docs.
+ *   - The `seedLocalReferenceData` function must exist in your deployed functions
+ *     and create the org_makehaven org with its api_keys subcollection before
+ *     each suite (validateApiKey resolves keys via collectionGroup('api_keys')).
+ */
 const node_test_1 = require("node:test");
 const assert = __importStar(require("node:assert/strict"));
 const app_1 = require("firebase-admin/app");
@@ -112,6 +113,12 @@ const VALID_API_KEY = 'test-api-key-abc123';
 const seed = async () => {
     const { status, body } = await post('seedLocalReferenceData', {});
     assert.equal(status, 200, `Seed failed: ${JSON.stringify(body)}`);
+    const orgId = MAKEHAVEN_ORG_ID;
+    for (const type of content_1.ORG_REQUIRED_AGREEMENTS) {
+        await db.collection('org_agreement_acceptances').doc(`${orgId}_${ECO_ID}_${type}`).set({
+            org_id: orgId, ecosystem_id: ECO_ID, agreement_type: type, version: content_1.AGREEMENT_VERSIONS[type], signed_at: new Date().toISOString(),
+        });
+    }
 };
 // ─────────────────────────────────────────────────────────────────────────────
 // Authentication guard tests

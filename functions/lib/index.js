@@ -34,7 +34,8 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.partnerUpsertParticipation = exports.oidcLinkAccount = exports.oidcExchangeToken = exports.oidcGetProvider = exports.oidcGetProviders = exports.partnerRegisterOidcProvider = exports.partnerCreateConsentLink = exports.getConsentSession = exports.getConsentTerms = exports.consentAccept = exports.onReferralWrittenDeliverWebhooks = exports.onInteractionCreatedDeliverWebhooks = exports.partnerRegisterWebhook = exports.partnerGetPerson = exports.partnerUpsertOrganization = exports.partnerUpsertPerson = exports.onPersonCreatedNotifyConsent = exports.getNetworkStats = exports.getNetworkView = exports.previewQueuedNotices = exports.sendQueuedNotices = exports.postmarkInboundWebhook = exports.processInboundEmail = exports.provisionDemoAgency = exports.seedLocalReferenceData = exports.rejectAccountRequest = exports.pushInteraction = exports.sendReferralDecisionEmail = exports.sendReferralReminder = exports.listParticipations = exports.upsertParticipation = exports.approveAccountRequest = exports.updatePersonRole = exports.revokeInvite = exports.resendInvite = exports.applyPendingInvite = exports.acceptInvite = exports.getInviteSummary = exports.listInvites = exports.createInvite = exports.bootstrapPlatformAdmin = exports.completeSelfSignup = exports.createTestAccount = exports.resolveOrganization = exports.resolvePerson = exports.rejectInboundMessage = exports.approveInboundMessage = exports.syncPersonEcosystemIds = exports.stopOutreach = exports.secretsMatch = void 0;
-exports.trustCenter = exports.reviewIntroduction = exports.requestFounderApproval = exports.manageOutreach = exports.syncPersonEcosystems = exports.submitReferralForm = exports.getEmailLog = exports.recordOnboardingAcknowledgment = exports.managerConsentOverride = exports.consentEmailAction = exports.requestConsentAccess = exports.requestDataRemoval = exports.getMyNoticeHistory = exports.claimOrganization = exports.generatePartnerApiKey = exports.referralEmailAction = exports.unmergeRecords = exports.mergeRecords = exports.partnerLogActivity = exports.partnerListReferrals = exports.partnerUpdateReferral = exports.partnerCreateReferral = void 0;
+exports.monitorPilot = exports.pilotAdmin = exports.trustCenter = exports.reviewIntroduction = exports.requestFounderApproval = exports.manageOutreach = exports.syncPersonEcosystems = exports.submitReferralForm = exports.getEmailLog = exports.recordOnboardingAcknowledgment = exports.managerConsentOverride = exports.consentEmailAction = exports.requestConsentAccess = exports.requestDataRemoval = exports.getMyNoticeHistory = exports.claimOrganization = exports.generatePartnerApiKey = exports.referralEmailAction = exports.unmergeRecords = exports.mergeRecords = exports.partnerLogActivity = exports.partnerListReferrals = exports.partnerUpdateReferral = exports.partnerCreateReferral = void 0;
+const pilotAccess_1 = require("./pilotAccess");
 const postmark_1 = require("./postmark");
 const firestore_1 = require("firebase-admin/firestore");
 const trust_1 = require("./trust");
@@ -194,6 +195,10 @@ const requireAuthOrApiKey = async (req, res) => {
     if (token) {
         try {
             const decoded = await admin.auth().verifyIdToken(token);
+            if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+                res.status(403).json({ error: 'Organization suspended' });
+                return null;
+            }
             return { type: 'user', uid: decoded.uid };
         }
         catch {
@@ -203,6 +208,8 @@ const requireAuthOrApiKey = async (req, res) => {
     if (apiKey) {
         const apiContext = await validateApiKey(apiKey);
         if (apiContext) {
+            if (!await (0, pilotAccess_1.integrationAllowed)(db, apiContext.organization_id, res))
+                return null;
             return { type: 'api_key', ...apiContext };
         }
     }
@@ -217,6 +224,10 @@ const requirePlatformAdmin = async (req, res) => {
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return null;
+        }
         const person = await db.collection('people').doc(decoded.uid).get();
         if (!person.exists || person.get('system_role') !== 'platform_admin') {
             res.status(403).json({ error: 'Platform admin access required' });
@@ -293,6 +304,10 @@ const requireInviteManager = async (req, res, requestedRole, organizationId, eco
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return null;
+        }
         const person = await db.collection('people').doc(decoded.uid).get();
         if (!person.exists) {
             res.status(403).json({ error: 'No Nexus person record found' });
@@ -358,6 +373,10 @@ const requireUserAuth = async (req, res) => {
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return null;
+        }
         const person = await db.collection('people').doc(decoded.uid).get();
         if (!person.exists) {
             res.status(403).json({ error: 'No Nexus person record found' });
@@ -1414,6 +1433,10 @@ const sendPostmarkEmail = async (notice) => {
     if (!config.serverToken || !config.fromEmail) {
         throw new Error('Postmark outbound configuration is incomplete');
     }
+    if ((await db.doc('pilot_settings/global').get()).get('mail_paused') ||
+        await (0, pilotAccess_1.paused)(db, notice.payload?.sending_org_id || notice.payload?.organization_id)) {
+        return { status: 'suppressed', MessageID: null };
+    }
     if (!(0, outreach_2.singleAddress)(notice.to_email))
         throw new Error('A single recipient is required');
     const content = renderNoticeContent(notice);
@@ -2114,6 +2137,10 @@ exports.completeSelfSignup = (0, https_1.onRequest)({ invoker: 'public' }, async
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         const authUser = await admin.auth().getUser(decoded.uid);
         const firstName = (req.body?.first_name || authUser.displayName?.split(' ')[0] || 'New').trim();
         const lastName = (req.body?.last_name || authUser.displayName?.split(' ').slice(1).join(' ') || 'User').trim();
@@ -2398,6 +2425,10 @@ exports.listInvites = (0, https_1.onRequest)({ invoker: 'public' }, async (req, 
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         const memberships = await getActiveMembershipsForPerson(decoded.uid);
         const person = await db.collection('people').doc(decoded.uid).get();
         if (!person.exists) {
@@ -2531,6 +2562,10 @@ exports.acceptInvite = (0, https_1.onRequest)({ invoker: 'public' }, async (req,
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         const authUser = await admin.auth().getUser(decoded.uid);
         const inviteDoc = await findInviteByToken(inviteToken);
         if (!inviteDoc) {
@@ -2663,6 +2698,10 @@ exports.applyPendingInvite = (0, https_1.onRequest)({ invoker: 'public' }, async
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         const adminPerson = await db.collection('people').doc(decoded.uid).get();
         if (!adminPerson.exists) {
             res.status(403).json({ error: 'No person record found' });
@@ -4231,6 +4270,10 @@ exports.generatePartnerApiKey = (0, https_1.onCall)(async (request) => {
     }
     // An organization connects only after signing the network's agreements in
     // every network it belongs to (membership, compact, data usage).
+    const controls = await (0, pilotAccess_1.control)(db, orgId).get();
+    if (controls.get('suspended') || controls.get('integration_paused') || orgSnap.get('status') === 'archived') {
+        throw new https_1.HttpsError('failed-precondition', 'Integration is paused.');
+    }
     const orgEcosystems = (orgSnap.get('ecosystem_ids') || []).filter(Boolean);
     if (orgEcosystems.length === 0) {
         throw new https_1.HttpsError('failed-precondition', 'This organization is not a member of any network yet.');
@@ -4303,6 +4346,10 @@ exports.claimOrganization = (0, https_1.onRequest)({ invoker: 'public' }, async 
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         const authUser = await admin.auth().getUser(decoded.uid);
         const authEmail = normalize(authUser.email);
         if (!authEmail) {
@@ -4426,6 +4473,10 @@ exports.getMyNoticeHistory = (0, https_1.onRequest)({ invoker: 'public' }, async
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         const authUser = await admin.auth().getUser(decoded.uid);
         const email = normalize(authUser.email);
         if (!email) {
@@ -4471,6 +4522,10 @@ exports.requestDataRemoval = (0, https_1.onRequest)({ invoker: 'public' }, async
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         const authUser = await admin.auth().getUser(decoded.uid);
         const email = normalize(authUser.email);
         if (!email) {
@@ -4530,6 +4585,10 @@ exports.requestConsentAccess = (0, https_1.onRequest)({ invoker: 'public' }, asy
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         const { organization_id, // The company being requested access to
         ecosystem_id, request_message, } = req.body || {};
         if (!organization_id || !ecosystem_id) {
@@ -4774,6 +4833,10 @@ exports.managerConsentOverride = (0, https_1.onRequest)({ invoker: 'public' }, a
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         const { organization_id, // Company being granted to
         eso_id, // ESO being granted access
         access_level = 'read', override_reason, ecosystem_id, } = req.body || {};
@@ -4880,6 +4943,10 @@ exports.recordOnboardingAcknowledgment = (0, https_1.onRequest)({ invoker: 'publ
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         const { ecosystem_id, organization_id } = req.body || {};
         if (!ecosystem_id) {
             res.status(400).json({ error: 'ecosystem_id required' });
@@ -4965,6 +5032,10 @@ exports.getEmailLog = (0, https_1.onRequest)({ invoker: 'public' }, async (req, 
     let uid;
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         uid = decoded.uid;
     }
     catch {
@@ -5024,6 +5095,10 @@ exports.submitReferralForm = (0, https_1.onRequest)({ invoker: 'public' }, async
     let uid;
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await (0, pilotAccess_1.staffPaused)(db, decoded.uid)) {
+            res.status(403).json({ error: 'Organization suspended' });
+            return;
+        }
         uid = decoded.uid;
     }
     catch {
@@ -5373,4 +5448,26 @@ exports.trustCenter = (0, https_1.onRequest)({ invoker: 'public' }, async (req, 
         history: history.docs.filter(d => d.get('ecosystem_id') === eco && d.get('at') > Date.now() - 30 * trust_1.day)
             .map(d => ({ org: d.get('org_id'), at: d.get('at'), via: d.get('via') })).sort((a, b) => b.at - a.at),
     });
+});
+const scheduler_1 = require("firebase-functions/v2/scheduler");
+const pilot_1 = require("./pilot");
+exports.pilotAdmin = (0, https_1.onRequest)({ invoker: 'public' }, async (req, res) => {
+    if (handlePreflight(req, res))
+        return;
+    setCors(res);
+    if (req.method !== 'POST') {
+        res.sendStatus(405);
+        return;
+    }
+    const operator = await requirePlatformAdmin(req, res);
+    if (!operator)
+        return;
+    if (!await (0, pilot_1.changePilot)(db, operator.uid, req.body || {})) {
+        res.sendStatus(400);
+        return;
+    }
+    res.json(await (0, pilot_1.pilotSnapshot)(db, operator.uid));
+});
+exports.monitorPilot = (0, scheduler_1.onSchedule)({ schedule: '0 * * * *', timeZone: 'America/New_York' }, async () => {
+    await (0, pilot_1.sendPilotReport)(db);
 });

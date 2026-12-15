@@ -1,3 +1,4 @@
+import { integrationAllowed, staffPaused, paused as partnerPaused, control } from './pilotAccess';
 import { postmarkConfig, submitPostmark } from './postmark';
 import { FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { routeReferral, hash, decide, day } from './trust';
@@ -300,6 +301,7 @@ const requireAuthOrApiKey = async (req: any, res: any): Promise<AuthContext | nu
   if (token) {
     try {
       const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return null; }
       return { type: 'user', uid: decoded.uid };
     } catch {
       // Fall through to API key check
@@ -309,6 +311,7 @@ const requireAuthOrApiKey = async (req: any, res: any): Promise<AuthContext | nu
   if (apiKey) {
     const apiContext = await validateApiKey(apiKey);
     if (apiContext) {
+      if (!await integrationAllowed(db, apiContext.organization_id, res)) return null;
       return { type: 'api_key', ...apiContext };
     }
   }
@@ -330,6 +333,7 @@ const requirePlatformAdmin = async (req: any, res: any) => {
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return null; }
     const person = await db.collection('people').doc(decoded.uid).get();
     if (!person.exists || person.get('system_role') !== 'platform_admin') {
       res.status(403).json({ error: 'Platform admin access required' });
@@ -425,6 +429,7 @@ const requireInviteManager = async (req: any, res: any, requestedRole: string, o
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return null; }
     const person = await db.collection('people').doc(decoded.uid).get();
     if (!person.exists) {
       res.status(403).json({ error: 'No Nexus person record found' });
@@ -510,6 +515,7 @@ const requireUserAuth = async (req: any, res: any) => {
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return null; }
     const person = await db.collection('people').doc(decoded.uid).get();
     if (!person.exists) {
       res.status(403).json({ error: 'No Nexus person record found' });
@@ -1673,6 +1679,10 @@ const sendPostmarkEmail = async (notice: FirebaseFirestore.DocumentData) => {
     throw new Error('Postmark outbound configuration is incomplete');
   }
 
+  if ((await db.doc('pilot_settings/global').get()).get('mail_paused') ||
+      await partnerPaused(db, notice.payload?.sending_org_id || notice.payload?.organization_id)) {
+    return { status: 'suppressed' as const, MessageID: null };
+  }
   if (!singleAddress(notice.to_email)) throw new Error('A single recipient is required');
   const content = renderNoticeContent(notice);
   if (optionalTypes.has(notice.type)) {
@@ -2468,6 +2478,7 @@ export const completeSelfSignup = onRequest({ invoker: 'public' }, async (req, r
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     const authUser = await admin.auth().getUser(decoded.uid);
     const firstName = (req.body?.first_name || authUser.displayName?.split(' ')[0] || 'New').trim();
     const lastName = (req.body?.last_name || authUser.displayName?.split(' ').slice(1).join(' ') || 'User').trim();
@@ -2788,6 +2799,7 @@ export const listInvites = onRequest({ invoker: 'public' }, async (req, res) => 
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     const memberships = await getActiveMembershipsForPerson(decoded.uid);
     const person = await db.collection('people').doc(decoded.uid).get();
     if (!person.exists) {
@@ -2937,6 +2949,7 @@ export const acceptInvite = onRequest({ invoker: 'public' }, async (req, res) =>
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     const authUser = await admin.auth().getUser(decoded.uid);
     const inviteDoc = await findInviteByToken(inviteToken);
     if (!inviteDoc) {
@@ -3083,6 +3096,7 @@ export const applyPendingInvite = onRequest({ invoker: 'public' }, async (req, r
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     const adminPerson = await db.collection('people').doc(decoded.uid).get();
     if (!adminPerson.exists) {
       res.status(403).json({ error: 'No person record found' });
@@ -4937,6 +4951,10 @@ export const generatePartnerApiKey = onCall(async (request) => {
 
   // An organization connects only after signing the network's agreements in
   // every network it belongs to (membership, compact, data usage).
+  const controls = await control(db, orgId).get();
+  if (controls.get('suspended') || controls.get('integration_paused') || orgSnap.get('status') === 'archived') {
+    throw new HttpsError('failed-precondition', 'Integration is paused.');
+  }
   const orgEcosystems = ((orgSnap.get('ecosystem_ids') as string[] | undefined) || []).filter(Boolean);
   if (orgEcosystems.length === 0) {
     throw new HttpsError('failed-precondition', 'This organization is not a member of any network yet.');
@@ -5021,6 +5039,7 @@ export const claimOrganization = onRequest({ invoker: 'public' }, async (req, re
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     const authUser = await admin.auth().getUser(decoded.uid);
     const authEmail = normalize(authUser.email);
     if (!authEmail) {
@@ -5153,6 +5172,7 @@ export const getMyNoticeHistory = onRequest({ invoker: 'public' }, async (req, r
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     const authUser = await admin.auth().getUser(decoded.uid);
     const email = normalize(authUser.email);
     if (!email) { res.status(400).json({ error: 'No email on account' }); return; }
@@ -5193,6 +5213,7 @@ export const requestDataRemoval = onRequest({ invoker: 'public' }, async (req, r
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     const authUser = await admin.auth().getUser(decoded.uid);
     const email = normalize(authUser.email);
     if (!email) { res.status(400).json({ error: 'No email on account' }); return; }
@@ -5248,6 +5269,7 @@ export const requestConsentAccess = onRequest({ invoker: 'public' }, async (req,
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     const {
       organization_id,      // The company being requested access to
       ecosystem_id,
@@ -5497,6 +5519,7 @@ export const managerConsentOverride = onRequest({ invoker: 'public' }, async (re
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     const {
       organization_id,   // Company being granted to
       eso_id,            // ESO being granted access
@@ -5605,6 +5628,7 @@ export const recordOnboardingAcknowledgment = onRequest({ invoker: 'public' }, a
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     const { ecosystem_id, organization_id } = req.body || {};
     if (!ecosystem_id) { res.status(400).json({ error: 'ecosystem_id required' }); return; }
 
@@ -5684,6 +5708,7 @@ export const getEmailLog = onRequest({ invoker: 'public' }, async (req, res) => 
   let uid: string;
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     uid = decoded.uid;
   } catch {
     res.status(401).json({ error: 'Invalid authentication token' });
@@ -5743,6 +5768,7 @@ export const submitReferralForm = onRequest({ invoker: 'public' }, async (req, r
   let uid: string;
   try {
     const decoded = await admin.auth().verifyIdToken(token);
+    if (await staffPaused(db, decoded.uid)) { res.status(403).json({ error: 'Organization suspended' }); return; }
     uid = decoded.uid;
   } catch {
     res.status(401).json({ error: 'Invalid authentication token' });
@@ -6076,4 +6102,21 @@ export const trustCenter = onRequest({ invoker: 'public' }, async (req, res) => 
     history: history.docs.filter(d => d.get('ecosystem_id') === eco && d.get('at') > Date.now() - 30 * day)
       .map(d => ({ org: d.get('org_id'), at: d.get('at'), via: d.get('via') })).sort((a,b) => b.at - a.at),
   });
+});
+
+import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { changePilot, pilotSnapshot, sendPilotReport } from './pilot';
+
+export const pilotAdmin = onRequest({ invoker: 'public' }, async (req,res) => {
+  if (handlePreflight(req,res)) return;
+  setCors(res);
+  if (req.method !== 'POST') { res.sendStatus(405); return; }
+  const operator = await requirePlatformAdmin(req,res);
+  if (!operator) return;
+  if (!await changePilot(db,operator.uid,req.body || {})) { res.sendStatus(400); return; }
+  res.json(await pilotSnapshot(db,operator.uid));
+});
+
+export const monitorPilot = onSchedule({schedule:'0 * * * *',timeZone:'America/New_York'}, async () => {
+  await sendPilotReport(db);
 });

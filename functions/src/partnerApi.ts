@@ -1,3 +1,4 @@
+import { integrationAllowed, integrationBlock } from './pilotAccess';
 import { postmarkConfig, submitPostmark } from './postmark';
 import { routeReferral, recordAccess, blocked } from './trust';
 import { mailbox } from './outreach';
@@ -277,6 +278,7 @@ const requireApiKey = async (
     res.status(401).json(unrecognizedKeyError(apiKey, environmentForProject(projectId)));
     return null;
   }
+  if (!await integrationAllowed(db, context.organization_id, res)) return null;
   return context;
 };
 
@@ -505,9 +507,12 @@ const deliverWebhooksForOrg = async (
   // Webhooks live in the /organizations/{orgId}/webhooks subcollection so
   // their signing secrets are not readable via an org doc read.
   const snap = await db.collection('organizations').doc(orgId).collection('webhooks').get();
-  if (snap.empty) return;
+  if (snap.empty || await integrationBlock(db, orgId)) return;
   const webhooks = snap.docs.map(d => d.data() as WebhookRecord);
-  await Promise.allSettled(webhooks.map(wh => deliverToWebhook(wh, event, data)));
+  await Promise.allSettled(webhooks.filter(wh => wh.status === 'active' && (wh.events.includes(event) || wh.events.includes('*'))).map(async wh => {
+    const result = await deliverToWebhook(wh, event, data);
+    if (!result.ok) await db.collection('pilot_webhook_failures').add({ created_at: new Date().toISOString() });
+  }));
 };
 
 // ─── Participation external ref index ────────────────────────────────────────
@@ -2734,6 +2739,7 @@ export const oidcExchangeToken = onRequest({ invoker: 'public' }, async (req, re
     return;
   }
   const provider = providerDoc.data() as OidcProviderRecord;
+  if (!await integrationAllowed(db, provider.organization_id, res)) return;
 
   // Exchange auth code for tokens at the ESO's token endpoint.
   let accessToken: string;
@@ -3386,6 +3392,7 @@ export const oidcLinkAccount = onRequest({ invoker: 'public' }, async (req, res)
     return;
   }
   const provider = providerDoc.data() as OidcProviderRecord;
+  if (!await integrationAllowed(db, provider.organization_id, res)) return;
 
   // Exchange auth code for access token (same as oidcExchangeToken).
   let accessToken: string;

@@ -1,5 +1,7 @@
 # The partner pilot
 
+See [Production pilot operations](PILOT-OPERATIONS.md) for emergency controls, monitoring and recovery.
+
 See [Partner outreach](OUTREACH.md) for permissions, sending limits and how to respond to complaints.
 
 How a handful of partner organizations join the network, connect their own

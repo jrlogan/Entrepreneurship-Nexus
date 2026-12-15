@@ -27,6 +27,8 @@ export async function reserveMail(db: FirebaseFirestore.Firestore, email: string
   const token = randomBytes(32).toString('hex');
   const allowed = await db.runTransaction(async tx => {
     const [to, from, preference] = await tx.getAll(target, source, db.collection('outreach_preferences').doc(recipient));
+    const global = await tx.get(db.doc('pilot_settings/global'));
+    if (global.get('mail_paused') || (org && (await tx.get(db.collection('partner_controls').doc(org))).get('suspended'))) return false;
     const recent = (snap: FirebaseFirestore.DocumentSnapshot) =>
       ((snap.get('attempts') || []) as { at: number; sender: string }[]).filter(row => row.at > now - day);
     const inbox = recent(to);

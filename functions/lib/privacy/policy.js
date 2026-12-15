@@ -213,7 +213,7 @@ const partyReferral = (r) => r;
 const PERSON_CORE_FIELDS = ['id', 'first_name', 'last_name', 'email', 'avatar_url', 'system_role', 'organization_id', 'organization_affiliations', 'tags', 'status', 'ecosystem_id', 'memberships', 'links'];
 /** The directory carries no contact details: an organization reaches a listed person through a referral. */
 const PERSON_DIRECTORY_FIELDS = ['id', 'first_name', 'last_name', 'avatar_url', 'organization_id', 'system_role'];
-const ORG_DIRECTORY_FIELDS = ['id', 'name', 'description', 'url', 'logo_url', 'roles', 'org_type', 'classification', 'tags', 'ecosystem_ids', 'support_offerings', 'status', 'tax_status'];
+const ORG_DIRECTORY_FIELDS = ['id', 'name', 'description', 'url', 'logo_url', 'roles', 'org_type', 'classification', 'tags', 'ecosystem_ids', 'support_offerings', 'status', 'tax_status', 'requires_founder_approval'];
 // ---------------------------------------------------------------------------
 // The view
 // ---------------------------------------------------------------------------

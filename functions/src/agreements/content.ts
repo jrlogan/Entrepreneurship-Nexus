@@ -42,8 +42,8 @@ export const MEMBERSHIP_TIER_LABELS: Record<MembershipTier, string> = {
   member: 'Member',
   referral_partner: 'Referral partner',
 };
-export const membershipTierOf = (org: { membership_tier?: string | null } | null | undefined): MembershipTier =>
-  org?.membership_tier === 'referral_partner' ? 'referral_partner' : 'member';
+export const membershipTierOf = (org: { membership_tier?: string | null; _membership_tier?: string | null } | null | undefined): MembershipTier =>
+  (org?.membership_tier ?? org?._membership_tier) === 'referral_partner' ? 'referral_partner' : 'member';
 
 export const AGREEMENT_VERSIONS: Record<AgreementType, string> = {
   // Pilot versions: the text the pilot partners and their entrepreneurs

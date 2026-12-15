@@ -19,12 +19,18 @@ async function routeReferral(db, row, contact) {
     const person = row.subject_person_id && db.collection('people').doc(row.subject_person_id);
     return db.runTransaction(async (tx) => {
         const org = await tx.get(receiver);
+        if (!org.exists || org.get('status') === 'archived')
+            return 'unavailable';
+        for (const party of [row.referring_org_id, receiver.id]) {
+            if (party && (await tx.get(db.collection('partner_controls').doc(party))).get('suspended'))
+                return 'unavailable';
+        }
         const founder = person ? (await tx.get(person)).data() : undefined;
         const email = String(founder?.email || contact?.email || '').trim().toLowerCase();
         const prefs = email ? (await tx.get(db.collection('outreach_preferences').doc((0, outreach_1.mailbox)(email)))).data() : undefined;
         if ((0, exports.blocked)(prefs, receiver.id) || (0, exports.blocked)(prefs, row.referring_org_id))
             return 'unavailable';
-        const hold = org.get('tax_status') === 'for_profit' || org.get('membership_tier') === 'referral_partner';
+        const hold = org.get('requires_founder_approval') === true || org.get('tax_status') === 'for_profit' || org.get('membership_tier') === 'referral_partner';
         if (hold && !(0, outreach_1.singleAddress)(email))
             return 'unavailable';
         if (hold) {
@@ -61,7 +67,11 @@ async function decide(db, id, approve, actor) {
         if (approve) {
             const org = await tx.get(db.collection('organizations').doc(row.receiving_org_id));
             const prefs = (await tx.get(db.collection('outreach_preferences').doc((0, outreach_1.mailbox)(d.email)))).data();
-            if (!org.get('ecosystem_ids')?.includes(row.ecosystem_id) || org.get('name') !== d.recipient ||
+            for (const party of [row.referring_org_id, org.id]) {
+                if (party && (await tx.get(db.collection('partner_controls').doc(party))).get('suspended'))
+                    return false;
+            }
+            if (org.get('status') === 'archived' || !org.get('ecosystem_ids')?.includes(row.ecosystem_id) || org.get('name') !== d.recipient ||
                 (0, exports.blocked)(prefs, org.id) || (0, exports.blocked)(prefs, row.referring_org_id))
                 return false;
             if (d.person_id) {
@@ -75,7 +85,8 @@ async function decide(db, id, approve, actor) {
                 founder_approved_at: now, delivered_at: now, updated_at: now });
         }
         tx.set(ref, { status: approve ? 'approved' : 'declined', decided_at: now,
-            person_id: d.person_id, ecosystem_id: d.ecosystem_id, recipient: d.recipient });
+            person_id: d.person_id, ecosystem_id: d.ecosystem_id, recipient: d.recipient,
+            notification: d.notification || null, expires: d.expires });
         return true;
     });
 }

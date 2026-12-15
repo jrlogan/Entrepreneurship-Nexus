@@ -132,6 +132,7 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
         {isDemo && <p className="mt-2 text-sm text-amber-700">Demo — signatures here are not recorded.</p>}
       </div>
 
+      <PilotChecklist key={organization.id+ecosystem.id} storageKey={`pilot:${person.id}:${organization.id}:${ecosystem.id}`} signed={required.every(type=>signed[type])}/>
       <ol className="grid grid-cols-1 gap-2 sm:grid-cols-4">
         {['Welcome', ...required.map((t) => getContent(t).badge)].map((label, index) => {
           const type = index === 0 ? null : required[index - 1];
@@ -243,3 +244,21 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
     </div>
   );
 };
+
+function PilotChecklist({storageKey,signed}:{storageKey:string;signed:boolean}) {
+  const [done,setDone] = React.useState<number[]>(()=>{
+    try { return JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch { return []; }
+  });
+  const steps = ['Sign current agreements','Review your organization profile','Invite staff','Add three founders with consent','Send two referrals with permission','Receive a referral','Record an outcome','Ask a founder to review the Trust Center','Submit pilot feedback'];
+  return <details className="rounded-lg border bg-white p-4">
+    <summary className="cursor-pointer font-semibold">First 30 days · {done.length+Number(signed)} of {steps.length} complete</summary>
+    <p className="my-2 text-sm">Optional pilot goals. Checkmarks are saved on this browser. Agreement status comes from Nexus.</p>
+    {steps.map((step,i)=><label key={step} className="block py-1">
+      <input type="checkbox" disabled={!i} checked={i?done.includes(i):signed} onChange={e=>{
+        const next=e.target.checked?[...done,i]:done.filter(n=>n!==i);
+        setDone(next);
+        try { localStorage.setItem(storageKey,JSON.stringify(next)); } catch { /* private browser */ }
+      }}/> {step}
+    </label>)}
+  </details>;
+}

@@ -1,3 +1,4 @@
+import { PilotPanel } from './PilotPanel';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Ecosystem, Organization, SystemRole } from '../../domain/types';
 import { AGREEMENT_VERSIONS, MEMBERSHIP_TIER_LABELS, membershipTierOf, requiredAgreementsFor, type MembershipTier, type OrgAgreementAcceptance } from '../../domain/agreements/types';
@@ -159,6 +160,7 @@ export const PartnersView = ({
           their system using the integration guide. A partner that has not signed sees only its own records and cannot get an API key.
         </p>
       </div>
+      {!isDemo && viewerRole === 'platform_admin' && <PilotPanel partners={partners}/>}
 
       <Card title="Invite a partner organization">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
