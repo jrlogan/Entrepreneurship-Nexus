@@ -43,6 +43,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+const content_1 = require("./agreements/content");
 const node_test_1 = require("node:test");
 const assert = __importStar(require("node:assert/strict"));
 const app_1 = require("firebase-admin/app");
@@ -414,5 +415,56 @@ const ORG_ID = 'org_makehaven';
         // Old expired invite should now be marked expired
         const oldDoc = await expiredRef.get();
         assert.equal(oldDoc.data()?.status, 'expired', 'Old invite should be marked expired');
+    });
+});
+(0, node_test_1.describe)('two-coach pilot', () => {
+    (0, node_test_1.it)('keeps cases private through invite acceptance, reassignment and closure', async () => {
+        const stamp = Date.now();
+        const org = 'pilot_coaches_' + stamp;
+        const scope = { organization_id: org, ecosystem_id: ECO_ID };
+        const email = 'pilot-admin-' + stamp + '@example.org';
+        const admin = await createTestUser(email);
+        await seedAdminPerson(admin.uid, email);
+        await db.doc('people/' + admin.uid).update({ organization_id: org });
+        await db.doc('organizations/' + org).set({
+            id: org, name: 'Synthetic pilot', roles: ['eso'], ecosystem_ids: [ECO_ID], membership_tier: 'member',
+        });
+        for (const type of content_1.ORG_REQUIRED_AGREEMENTS) {
+            await db.doc('org_agreement_acceptances/' + org + '_' + ECO_ID + '_' + type).set({
+                org_id: org, ecosystem_id: ECO_ID, agreement_type: type, version: content_1.AGREEMENT_VERSIONS[type],
+            });
+        }
+        const join = async (label) => {
+            const address = 'pilot-' + stamp + label + '@example.org';
+            const invited = await post('createInvite', { ...scope, email: address, invited_role: 'eso_coach' }, admin.idToken);
+            assert.equal(invited.status, 200);
+            const token = new URL(String(invited.body.invite_url)).searchParams.get('invite');
+            const user = await createTestUser(address, 'Coach ' + label);
+            assert.equal((await post('acceptInvite', { token }, user.idToken)).status, 200);
+            return user;
+        };
+        const a = await join('A');
+        const b = await join('B');
+        const call = (user, action, args = {}) => post('coachingWorkspace', { ...scope, action, ...args }, user.idToken);
+        const opened = await call(a, 'create', { name: 'Synthetic workshop' });
+        assert.equal(opened.status, 200);
+        const item = { case_id: opened.body.id };
+        assert.equal((await call(a, 'session', { ...item, revision: 1, date: '2026-12-01', minutes: 35,
+            private_notes: 'Synthetic private marker', next_date: '2026-12-08' })).status, 200);
+        assert.deepEqual((await call(b, 'list')).body.cases, []);
+        assert.equal((await call(b, 'detail', item)).status, 403);
+        for (const action of ['connect', 'export', 'assign']) {
+            assert.equal((await call(a, action, { ...item, revision: 2, coach_id: b.uid })).status, 403);
+        }
+        assert.equal((await call(admin, 'assign', { ...item, revision: 2, coach_id: b.uid })).status, 200);
+        assert.equal((await call(a, 'detail', item)).status, 403);
+        assert.equal((await call(a, 'goal', { ...item, revision: 3, title: 'Old assignment' })).status, 403);
+        assert.match(JSON.stringify((await call(b, 'detail', item)).body), /Synthetic private marker/);
+        assert.equal((await call(b, 'close', { ...item, revision: 3, closed: true })).status, 200);
+        assert.equal((await call(b, 'goal', { ...item, revision: 4, title: 'Closed' })).status, 400);
+        const archive = await call(admin, 'export');
+        assert.equal(archive.status, 200);
+        assert.match(JSON.stringify(archive.body), /Synthetic private marker/);
+        assert.equal((await call(admin, 'list')).body.connected, false);
     });
 });
