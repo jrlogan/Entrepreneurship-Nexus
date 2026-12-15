@@ -1,3 +1,4 @@
+import { CoachingView } from '../features/coaching/CoachingView';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
@@ -84,7 +85,7 @@ import { NEW_HAVEN_ECOSYSTEM as DEFAULT_ECO } from '../data/mockData';
 
 const APP_VIEWS = new Set<ViewMode>([
   'dashboard', 'directory', 'detail', 'reports', 'contacts', 'person_detail',
-  'interactions', 'referrals', 'referral_form', 'my_ventures', 'user_management', 'api_console', 'data_quality',
+  'coaching', 'interactions', 'referrals', 'referral_form', 'my_ventures', 'user_management', 'api_console', 'data_quality',
   'ecosystem_config', 'my_org', 'data_standards', 'inbound_intake', 'platform_admin', 'admin_access_log', 'integration',
   'join_network', 'partners',
 ]);
@@ -924,6 +925,13 @@ const App = () => {
                canAccessInteractions ? (
                <InteractionsView />
                ) : null
+           )}
+           {view === 'coaching' && (
+             !CONFIG.IS_DEMO_MODE && (isEsoRole || isPlatformAdmin) && currentOrgId ?
+             <CoachingView key={JSON.stringify([activeUser.id,currentOrgId,currentEcosystemId,currentRole])}
+               people={people} organizations={organizations} referrals={referrals} refresh={refreshData}
+               openReferrals={()=>handleNavigate('referrals')} /> :
+             <p>Choose a member organization with an active coaching account to open this workspace.</p>
            )}
            {view === 'referrals' && (
                 <ReferralsView

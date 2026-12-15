@@ -34,7 +34,8 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.partnerUpsertParticipation = exports.oidcLinkAccount = exports.oidcExchangeToken = exports.oidcGetProvider = exports.oidcGetProviders = exports.partnerRegisterOidcProvider = exports.partnerCreateConsentLink = exports.getConsentSession = exports.getConsentTerms = exports.consentAccept = exports.onReferralWrittenDeliverWebhooks = exports.onInteractionCreatedDeliverWebhooks = exports.partnerRegisterWebhook = exports.partnerGetPerson = exports.partnerUpsertOrganization = exports.partnerUpsertPerson = exports.onPersonCreatedNotifyConsent = exports.getNetworkStats = exports.getNetworkView = exports.previewQueuedNotices = exports.sendQueuedNotices = exports.postmarkInboundWebhook = exports.processInboundEmail = exports.provisionDemoAgency = exports.seedLocalReferenceData = exports.rejectAccountRequest = exports.pushInteraction = exports.sendReferralDecisionEmail = exports.sendReferralReminder = exports.listParticipations = exports.upsertParticipation = exports.approveAccountRequest = exports.updatePersonRole = exports.revokeInvite = exports.resendInvite = exports.applyPendingInvite = exports.acceptInvite = exports.getInviteSummary = exports.listInvites = exports.createInvite = exports.bootstrapPlatformAdmin = exports.completeSelfSignup = exports.createTestAccount = exports.resolveOrganization = exports.resolvePerson = exports.rejectInboundMessage = exports.approveInboundMessage = exports.syncPersonEcosystemIds = exports.stopOutreach = exports.secretsMatch = void 0;
-exports.submitOwnRequest = exports.referralEmailCheck = exports.monitorPilot = exports.pilotAdmin = exports.trustCenter = exports.reviewIntroduction = exports.requestFounderApproval = exports.manageOutreach = exports.syncPersonEcosystems = exports.submitReferralForm = exports.getEmailLog = exports.recordOnboardingAcknowledgment = exports.managerConsentOverride = exports.consentEmailAction = exports.requestConsentAccess = exports.requestDataRemoval = exports.getMyNoticeHistory = exports.claimOrganization = exports.generatePartnerApiKey = exports.referralEmailAction = exports.unmergeRecords = exports.mergeRecords = exports.partnerLogActivity = exports.partnerListDestinations = exports.partnerListReferrals = exports.partnerUpdateReferral = exports.partnerCreateReferral = void 0;
+exports.coachingWorkspace = exports.submitOwnRequest = exports.referralEmailCheck = exports.monitorPilot = exports.pilotAdmin = exports.trustCenter = exports.reviewIntroduction = exports.requestFounderApproval = exports.manageOutreach = exports.syncPersonEcosystems = exports.submitReferralForm = exports.getEmailLog = exports.recordOnboardingAcknowledgment = exports.managerConsentOverride = exports.consentEmailAction = exports.requestConsentAccess = exports.requestDataRemoval = exports.getMyNoticeHistory = exports.claimOrganization = exports.generatePartnerApiKey = exports.referralEmailAction = exports.unmergeRecords = exports.mergeRecords = exports.partnerLogActivity = exports.partnerListDestinations = exports.partnerListReferrals = exports.partnerUpdateReferral = exports.partnerCreateReferral = void 0;
+const coaching_1 = require("./coaching");
 const partnerSetup_1 = require("./partnerSetup");
 const partnerRouting_1 = require("./partnerRouting");
 const pilotAccess_1 = require("./pilotAccess");
@@ -5657,4 +5658,44 @@ exports.submitOwnRequest = (0, https_1.onRequest)({ invoker: 'public' }, async (
         return;
     }
     res.json({ ok: true, referral_id: ref.id });
+});
+exports.coachingWorkspace = (0, https_1.onRequest)({ invoker: 'public' }, async (req, res) => {
+    if (handlePreflight(req, res))
+        return;
+    setCors(res);
+    res.set('Cache-Control', 'private, no-store');
+    try {
+        if (req.method === 'GET') {
+            const key = getBearerToken(req);
+            if (!key) {
+                res.sendStatus(401);
+                return;
+            }
+            const { organization_id, ecosystem_id, after } = req.query;
+            if (typeof organization_id !== 'string' || typeof ecosystem_id !== 'string') {
+                res.sendStatus(400);
+                return;
+            }
+            const feed = await (0, coaching_1.coachingFeed)(db, organization_id, ecosystem_id, key, Number(after ?? 0), () => (0, rateLimit_1.enforceRateLimit)(db, 'coaching_' + (0, trust_1.hash)(key), 'read', res));
+            if (!res.headersSent)
+                res.json(feed);
+            return;
+        }
+        if (req.method !== 'POST') {
+            res.sendStatus(405);
+            return;
+        }
+        const auth = await requireUserAuth(req, res);
+        if (!auth)
+            return;
+        res.json(await (0, coaching_1.coachingAction)(db, auth.uid, req.body || {}));
+    }
+    catch (e) {
+        if (res.headersSent)
+            return;
+        if (e instanceof coaching_1.CoachingError)
+            res.status(e.status).json({ error: e.message });
+        else
+            res.status(500).json({ error: 'Unable to load or save coaching data. Refresh and check before retrying.' });
+    }
 });

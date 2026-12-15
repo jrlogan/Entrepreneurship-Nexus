@@ -294,6 +294,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                    hoverClass={theme.itemHover}
                  />
                  )}
+                 {!CONFIG.IS_DEMO_MODE && ['eso_coach','eso_admin','eso_staff','platform_admin'].includes(currentRole) && (
+                   <SidebarItem active={view === 'coaching'} onClick={()=>handleNav('coaching')}
+                     label="Coaching" icon={<IconBook className={iconClass} />} textColor={theme.itemText}
+                     iconColor={theme.itemIcon} hoverClass={theme.itemHover} />
+                 )}
                  <SidebarItem
                    active={view === 'referrals'}
                    onClick={() => handleNav('referrals')}

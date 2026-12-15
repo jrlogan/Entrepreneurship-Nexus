@@ -1152,3 +1152,37 @@ describe('Partner onboarding controls',()=>{
     assert.equal(await eligiblePartner(db,org,ECO_ID),null);
   });
 });
+
+describe('Coaching workspace over HTTP',()=>{
+  it('links only agency-visible clients and separates staff access from feed access', async()=>{
+    const {uid,idToken}=await signUp('coach-'+Date.now()+'@example.org');
+    const org='coaching_org';
+    const scope={organization_id:org,ecosystem_id:ECO_ID};
+    await db.doc('organizations/'+org).set({id:org,roles:['eso'],ecosystem_ids:[ECO_ID]});
+    await signOrg(org);
+    await db.doc('people/'+uid).set({...scope,id:uid,status:'active',system_role:'eso_admin'});
+    await db.doc('person_memberships/'+uid).set({...scope,status:'active',person_id:uid,system_role:'eso_admin'});
+    await db.doc('people/coached').set({id:'coached',first_name:'Client',system_role:'entrepreneur',
+      created_by_org_id:org,ecosystem_ids:[ECO_ID]});
+    const post=async(action:string,data:object={})=>fetch(FUNCTIONS_BASE+'/coachingWorkspace',{
+      method:'POST',headers:{Authorization:'Bearer '+idToken,'Content-Type':'application/json'},
+      body:JSON.stringify({...scope,action,...data})});
+    assert.equal((await post('create',{person_id:'missing'})).status,403);
+    const create=await post('create',{person_id:'coached'});
+    assert.equal(create.status,200);
+    const {id}=await create.json() as {id:string};
+    const {token}=await (await post('connect')).json() as {token:string};
+    const save=await post('session',{case_id:id,revision:1,date:'2026-01-01',minutes:30,private_notes:'restricted',
+      summary:'Discussed prototyping',release:true,permission:true});
+    assert.equal(save.status,200);
+    const read=async(key:string)=>fetch(FUNCTIONS_BASE+'/coachingWorkspace?'+new URLSearchParams(scope),{headers:{Authorization:'Bearer '+key}});
+    assert.equal((await read(idToken)).status,403);
+    const feed=await read(token);
+    assert.equal(feed.status,200);
+    const text=await feed.text();
+    assert.match(text,/Discussed prototyping/);
+    assert.doesNotMatch(text,/restricted/);
+    assert.equal((await post('disconnect')).status,200);
+    assert.equal((await read(token)).status,403);
+  });
+});

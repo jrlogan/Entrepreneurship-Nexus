@@ -122,12 +122,21 @@ status as `partnerUpsertParticipation`, and coaching sessions as
 `partnerLogActivity`. Partners see that MakeHaven works with a member, but
 not "member since March" or "met last week". Both are additive.
 
-## Proposed coaching workflow
+## Coaching in Nexus
 
-Use the coaching app as a staff interface. Keep CiviCRM as the record of
-coaching appointments, private notes, consent and referral outcomes. Assign
-one server-side connector to own Nexus credentials, queue submissions and
-process responses. Extend the Drupal bridge for that role.
+Coaches can now work directly in Nexus. Keep detailed notes in the restricted
+case. Record commitments and goals there. Use the separate introduction form
+for referrals. A CRM release is a distinct decision and never authorizes an
+introduction or campaign.
+
+The [coaching connector](../../connectors/coaching/README.md) reads only the
+sessions a coach explicitly releases. It uses a separate agency key. Configure
+the CiviCRM API4 equivalent of the existing bridge's Nexus ID field, or supply
+a verified case-to-contact map. Keep the dedicated coaching activity type out
+of the bridge's outbound activity triggers. Use the administrator archive to
+move complete coaching files, including private notes, to restricted storage.
+
+## Optional referral work in the Drupal bridge
 
 The bridge source reviewed for this pilot has consent storage, a push queue
 and inbound referral events. Its NexusApiClient still needs destination
@@ -140,7 +149,7 @@ of order cannot reopen a closed case. These changes belong in the bridge
 and are separate from the Nexus release.
 
 1. Authenticate the coach and check their assignment to the founder locally.
-   Save the session in a restricted CiviCRM activity. A session save never
+   Keep the private session in Nexus. A session save never
    triggers a referral. Exclude private notes, files, assessments and contact
    lists from outbound payloads and logs.
 2. Request `GET /partnerListDestinations?ecosystem_id=eco_new_haven`.

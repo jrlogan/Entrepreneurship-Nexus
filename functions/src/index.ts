@@ -1,3 +1,4 @@
+import { coachingAction, coachingFeed, CoachingError } from './coaching';
 import { setPartnerTier, onboardingContacts } from './partnerSetup';
 import { eligiblePartner, validId, validRoute, canSendFor } from './partnerRouting';
 import { integrationAllowed, staffPaused, paused as partnerPaused, control } from './pilotAccess';
@@ -6258,4 +6259,31 @@ export const submitOwnRequest = onRequest({invoker:'public'},async(req,res)=>{
   });
   if(!ok){res.status(403).json({error:'Check your organization and partner eligibility.'});return;}
   res.json({ok:true,referral_id:ref.id});
+});
+
+
+export const coachingWorkspace = onRequest({invoker:'public'},async(req,res)=>{
+  if(handlePreflight(req,res)) return;
+  setCors(res);
+  res.set('Cache-Control','private, no-store');
+  try {
+    if(req.method==='GET'){
+      const key=getBearerToken(req);
+      if(!key){res.sendStatus(401);return;}
+      const {organization_id,ecosystem_id,after}=req.query;
+      if(typeof organization_id!=='string'||typeof ecosystem_id!=='string'){res.sendStatus(400);return;}
+      const feed=await coachingFeed(db,organization_id,ecosystem_id,key,Number(after ?? 0),
+        ()=>enforceRateLimit(db,'coaching_'+hash(key),'read',res));
+      if(!res.headersSent) res.json(feed);
+      return;
+    }
+    if(req.method!=='POST'){res.sendStatus(405);return;}
+    const auth=await requireUserAuth(req,res);
+    if(!auth)return;
+    res.json(await coachingAction(db,auth.uid,req.body||{}));
+  } catch(e) {
+    if(res.headersSent) return;
+    if(e instanceof CoachingError) res.status(e.status).json({error:e.message});
+    else res.status(500).json({error:'Unable to load or save coaching data. Refresh and check before retrying.'});
+  }
 });
