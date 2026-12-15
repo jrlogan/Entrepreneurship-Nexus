@@ -490,3 +490,50 @@ describe('two-coach pilot', () => {
     assert.equal((await call(admin, 'list')).body.connected, false);
   });
 });
+
+describe('before sign-in: networks and partner sign-in buttons', () => {
+  it('lists networks by current name, follows a rename, and leaves out hidden ones', async () => {
+    const id = `eco_signup_${Date.now()}`;
+    const ref = db.collection('ecosystems').doc(id);
+    const listed = async () => {
+      const { status, body } = await post('listSignupNetworks', {});
+      assert.equal(status, 200);
+      return (body.networks as { id: string; name: string; region: string }[]).find((n) => n.id === id);
+    };
+    try {
+      await ref.set({ id, name: 'First Name', region: 'Connecticut', settings: { feature_flags: { reports: true } } });
+      assert.deepEqual(await listed(), { id, name: 'First Name', region: 'Connecticut' });
+      await ref.update({ name: 'Second Name' });
+      assert.equal((await listed())?.name, 'Second Name');
+      await ref.update({ hidden_from_signup: true });
+      assert.equal(await listed(), undefined);
+    } finally {
+      await ref.delete();
+    }
+  });
+
+  it('returns active providers of every network when none is named, and never a client secret', async () => {
+    const run = Date.now();
+    const provider = (id: string, ecosystem_id: string, status: string) => db.collection('oidc_providers').doc(id).set({
+      id, ecosystem_id, status, organization_id: ORG_ID, display_name: id, authorization_endpoint: 'https://example.com/authorize',
+      client_id: 'public-id', client_secret: 'never-return-this', scopes: ['openid'],
+    });
+    const ids = [`oidc_a_${run}`, `oidc_b_${run}`, `oidc_off_${run}`];
+    const load = async (query: string) => {
+      const res = await fetch(`${FUNCTIONS_BASE}/oidcGetProviders${query}`);
+      const raw = await res.text();
+      assert.equal(res.status, 200);
+      assert.ok(!raw.includes('never-return-this'));
+      return (JSON.parse(raw).providers as { provider_id: string }[]).map((p) => p.provider_id).filter((id) => ids.includes(id)).sort();
+    };
+    try {
+      await provider(ids[0], 'eco_one', 'active');
+      await provider(ids[1], 'eco_two', 'active');
+      await provider(ids[2], 'eco_one', 'disabled');
+      assert.deepEqual(await load(''), [ids[0], ids[1]]);
+      assert.deepEqual(await load('?ecosystem_id=eco_one'), [ids[0]]);
+    } finally {
+      await Promise.all(ids.map((id) => db.collection('oidc_providers').doc(id).delete()));
+    }
+  });
+});
