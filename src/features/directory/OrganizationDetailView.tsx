@@ -1,3 +1,4 @@
+import { PartnerTrust, eligible } from '../referrals/PartnerTrust';
 
 import React, { useState, useEffect } from 'react';
 import { Organization, Person, Interaction, Referral, Service, Ecosystem } from '../../domain/types';
@@ -120,7 +121,7 @@ export const OrganizationDetailView = ({
     const ecosystem = currentEcosystem || ALL_ECOSYSTEMS.find((candidate) => candidate.id === viewer.ecosystemId);
     const featureFlags = ecosystem?.settings?.feature_flags || {};
     const canAccessInteractions = featureFlags.interactions !== false;
-    const canRequestSupport = isEntrepreneurViewer && org.roles.includes('eso') && !isOwnOrganization;
+    const canRequestSupport = isEntrepreneurViewer && eligible(org) && !isOwnOrganization;
     const actingOrganization = organizations.find((candidate) => candidate.id === viewer.orgId) || null;
 
     React.useEffect(() => {
@@ -498,7 +499,7 @@ export const OrganizationDetailView = ({
                 </button>
                 <CompanyLogo src={org.logo_url} name={org.name} size="lg" enlargeable />
                 <div>
-                   <h1 className="text-2xl font-bold text-gray-900 leading-none">{org.name}</h1>
+                   <h1 className="text-2xl font-bold text-gray-900 leading-none">{org.name}</h1><PartnerTrust org={org} />
                    <div className="flex items-center gap-2 mt-2 flex-wrap">
                      {org.alternate_name && <span className="text-sm text-gray-500 mr-2">aka {org.alternate_name}</span>}
                      <Badge color={org.operational_visibility === 'open' ? 'green' : 'red'}>{org.operational_visibility === 'open' ? 'Network Visible' : 'Restricted'}</Badge>

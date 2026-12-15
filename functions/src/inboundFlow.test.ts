@@ -1,3 +1,4 @@
+import { AGREEMENT_VERSIONS, ORG_REQUIRED_AGREEMENTS } from './agreements/content';
 /**
  * Integration tests for the inbound email pipeline.
  *
@@ -63,8 +64,9 @@ const queryFirst = async (collection: string, field: string, value: string) => {
 
 // Seed data IDs (matches seedLocalReferenceData)
 const ECO_ID = 'eco_new_haven';
+const permission = '\n--- NETWORK REFERRAL DATA ---\nintro_contact_permission:\n- [x] on_file\n--- END NETWORK REFERRAL DATA ---';
 const MAKEHAVEN_ORG_ID = 'org_makehaven';
-const ROUTE_ADDRESS = 'newhaven+introduction@inbound.example.org';
+const ROUTE_ADDRESS = 'referrals+new-haven@inbound.example.org';
 
 // ---------------------------------------------------------------------------
 // Seed the emulator before running tests
@@ -73,6 +75,11 @@ before(async () => {
   const { status, body } = await post('seedLocalReferenceData', {});
   assert.equal(status, 200, `Seed failed: ${JSON.stringify(body)}`);
 
+  for (const type of ORG_REQUIRED_AGREEMENTS) {
+    await db.doc('org_agreement_acceptances/'+MAKEHAVEN_ORG_ID+'_'+ECO_ID+'_'+type).set({
+      org_id:MAKEHAVEN_ORG_ID, ecosystem_id:ECO_ID, agreement_type:type, version:AGREEMENT_VERSIONS[type]
+    });
+  }
   // Add organization_alias for makehaven.org so receiving-org fallback works
   await db.collection('organization_aliases').doc('alias_makehaven').set({
     id: 'alias_makehaven',
@@ -104,7 +111,7 @@ I'd like to introduce Alex Chen who is building Progressable, a project manageme
 Alex is looking for workspace and manufacturing support.
 
 Best,
-Jordan`,
+Jordan` + permission,
     });
 
     assert.equal(status, 200, JSON.stringify(body));
@@ -156,7 +163,7 @@ describe('trusted sender with no configured route', () => {
       to_emails: ['referrals@inbound.entrepreneurship.nexus'], // no route for this address
       cc_emails: ['maker@gmail.com'],
       subject: 'Introduction: Sam Rivera',
-      text_body: 'Introducing Sam Rivera who wants to use the fab lab.',
+      text_body: 'Introducing Sam Rivera who wants to use the fab lab.' + permission,
     });
 
     assert.equal(status, 200, JSON.stringify(body));
@@ -360,7 +367,7 @@ describe('secondary email matching — client', () => {
       to_emails: [ROUTE_ADDRESS],
       cc_emails: [SECONDARY_EMAIL],
       subject: 'Introduction: Alex Secondary',
-      text_body: 'Introducing Alex via their secondary email.',
+      text_body: 'Introducing Alex via their secondary email.' + permission,
     });
 
     assert.equal(status, 200, JSON.stringify(body));
@@ -427,7 +434,7 @@ describe('secondary email matching — sender (referring person)', () => {
       to_emails: [ROUTE_ADDRESS],
       cc_emails: ['new.client.008@example.com'],
       subject: 'Introduction: New Client from Jordan personal',
-      text_body: 'Introducing a new client from my personal email.',
+      text_body: 'Introducing a new client from my personal email.' + permission,
     });
 
     assert.equal(status, 200, JSON.stringify(body));
@@ -436,5 +443,29 @@ describe('secondary email matching — sender (referring person)', () => {
     assert.ok(referral, 'Referral should exist');
     assert.equal(referral!.referring_person_id, senderPersonId,
       'Should resolve referring_person_id from secondary email match');
+  });
+});
+
+describe('BCC safeguards', () => {
+  it('holds an email without permission even for a known sender',async()=>{
+    const {body}=await post('processInboundEmail',{provider:'manual',provider_message_id:'missing-permission',
+      from_email:'staff@makehaven.org',to_emails:[ROUTE_ADDRESS],cc_emails:['test@example.org'],
+      subject:'Introduction',text_body:'An introduction'});
+    assert.equal(body.review_required,true);
+    assert.ok(!body.referral_id);
+  });
+  it('checks the sender and records only the test receipt',async()=>{
+    const {mailbox}=await import('./outreach');
+    const route=(await db.collection('inbound_routes').where('route_address','==',ROUTE_ADDRESS).get()).docs[0];
+    const id='a'.repeat(32);
+    const ref=db.doc('bcc_checks/test');
+    await ref.set({id,route:route.id,sender:mailbox('staff@makehaven.org'),expires:Date.now()+30000});
+    const check=async(from_email:string)=>post('processInboundEmail',{provider:'manual',from_email,
+      to_emails:[ROUTE_ADDRESS],provider_message_id:'check-1',subject:'Nexus BCC test '+id,text_body:'Test'});
+    await check('other@makehaven.org');
+    assert.ok(!(await ref.get()).get('received'));
+    assert.equal((await check('staff@makehaven.org')).body.diagnostic,true);
+    assert.equal((await ref.get()).get('received'),true);
+    assert.ok((await db.collection('inbound_messages').where('provider_message_id','==','check-1').get()).empty);
   });
 });

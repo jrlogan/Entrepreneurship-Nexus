@@ -1,3 +1,4 @@
+import { eligiblePartner, validId } from './partnerRouting';
 import { integrationAllowed, integrationBlock } from './pilotAccess';
 import { postmarkConfig, submitPostmark } from './postmark';
 import { routeReferral, recordAccess, blocked } from './trust';
@@ -2315,6 +2316,22 @@ export const partnerListReferrals = onRequest({ invoker: 'public' }, async (req,
     return;
   }
 
+  // An outbound tracker must also work before a referral exists. Never
+  // disclose a pending request to the intended recipient.
+  if (req.query.referral_id !== undefined) {
+    const id = req.query.referral_id;
+    if (!validId(id) || direction !== 'outgoing') { res.sendStatus(400); return; }
+    res.set('Cache-Control','no-store');
+    const [delivered, request] = await db.getAll(db.doc('referrals/'+id),db.doc('introduction_requests/'+id));
+    const row = delivered.data() || request.data();
+    if (!row || row.ecosystem_id !== ecosystemId || (row.referring_org_id || row.row?.referring_org_id) !== orgId) {
+      res.status(404).json({error:'Referral unavailable'}); return;
+    }
+    const expired = row.status === 'awaiting_founder' && row.expires <= Date.now();
+    res.json({ok:true,referrals:[{referral_id:id,status:expired?'expired':row.status,outcome:row.outcome || null}]});
+    return;
+  }
+
   const field = direction === 'incoming' ? 'receiving_org_id' : 'referring_org_id';
   const snap = await db.collection('referrals').where(field, '==', orgId).where('ecosystem_id', '==', ecosystemId).get();
   const rows = snap.docs
@@ -3496,4 +3513,23 @@ export const oidcLinkAccount = onRequest({ invoker: 'public' }, async (req, res)
   });
 
   res.json({ ok: true, linked_refs: newRefs });
+});
+
+// Member CRM lookup. Return service metadata only, never staff, clients or contact details.
+export const partnerListDestinations = onRequest({ invoker:'public' }, async (req,res) => {
+  if (handlePreflight(req,res)) return;
+  if (req.method !== 'GET') { res.sendStatus(405); return; }
+  const db=admin.firestore();
+  const auth=await requireApiKey(req,res,db);
+  if (!auth || !await enforceRateLimit(db,auth.key_id,'read',res)) return;
+  const eco=normalize(req.query.ecosystem_id as string);
+  if ((await eligiblePartner(db,auth.organization_id,eco))?.tier !== 'member') {
+    res.status(403).json({error:'A signed member of this network is required.'}); return;
+  }
+  const service=String(req.query.service || '').trim();
+  const orgs=await db.collection('organizations').where('roles','array-contains','eso').select('ecosystem_ids').get();
+  const rows=await Promise.all(orgs.docs.filter(o=>o.id!==auth.organization_id && o.get('ecosystem_ids')?.includes(eco))
+    .map(o=>eligiblePartner(db,o.id,eco)));
+  res.set('Cache-Control','no-store');
+  res.json({ecosystem_id:eco,destinations:rows.filter(o=>o && (!service || o.support_offerings.includes(service)))});
 });

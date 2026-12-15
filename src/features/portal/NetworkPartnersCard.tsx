@@ -1,3 +1,5 @@
+import { membershipTierOf } from '../../domain/agreements/types';
+import { approval } from '../referrals/PartnerTrust';
 import React from 'react';
 import type { Organization } from '../../domain/types';
 import { Badge, Card, CompanyLogo } from '../../shared/ui/Components';
@@ -24,7 +26,7 @@ export const NetworkPartnersCard = ({
     (org) => org.ecosystem_ids.includes(ecosystemId) && (org.roles || []).some((r) => SUPPORT_ROLES.includes(r))
   );
   const signedOf = (org: Organization) => (org as Organization & { _compact_signed?: boolean })._compact_signed;
-  const isReferralPartner = (org: Organization) => org.membership_tier === 'referral_partner';
+  const isReferralPartner = (org: Organization) => membershipTierOf(org) === 'referral_partner';
   const byName = (a: Organization, b: Organization) => (a.name || a.id).localeCompare(b.name || b.id);
   const members = supportOrgs.filter((org) => signedOf(org) === true && !isReferralPartner(org)).sort(byName);
   const referralPartners = supportOrgs.filter((org) => signedOf(org) === true && isReferralPartner(org)).sort(byName);
@@ -33,8 +35,8 @@ export const NetworkPartnersCard = ({
   return (
     <Card title={`Who is in ${networkName || 'the network'}`}>
       <p className="text-sm text-gray-600">
-        Network members have signed the compact: they may coordinate about you under the rules above, and nothing else.
-        Other resources are listed so you can find help; nothing about you is shared with them.
+        Network members signed the compact and can coordinate under your sharing choices.
+        Listed resources cannot receive referrals through Nexus.
       </p>
 
       <h4 className="mt-4 text-xs font-semibold uppercase tracking-wide text-gray-500">Network members ({members.length})</h4>
@@ -62,7 +64,7 @@ export const NetworkPartnersCard = ({
         <>
           <h4 className="mt-5 text-xs font-semibold uppercase tracking-wide text-gray-500">Other resources ({resources.length})</h4>
           <ul className="mt-2 space-y-2">
-            {resources.map((org) => <OrgRow key={org.id} org={org} badge={<Badge color="gray">Not a member</Badge>} />)}
+            {resources.map((org) => <OrgRow key={org.id} org={org} badge={<Badge color="gray">Listed only</Badge>} />)}
           </ul>
         </>
       )}
@@ -76,6 +78,7 @@ const OrgRow = ({ org, badge }: { org: Organization; badge: React.ReactNode }) =
       <CompanyLogo src={org.logo_url} name={org.name} size="sm" />
       <div className="min-w-0">
         <div className="truncate text-sm font-medium text-gray-900">{org.name}</div>
+        {org._compact_signed && approval(org) && <div className="text-xs text-purple-800">Founder approval required</div>}
         {org.description && <div className="truncate text-xs text-gray-500">{org.description}</div>}
       </div>
     </div>

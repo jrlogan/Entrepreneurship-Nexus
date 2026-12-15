@@ -1,13 +1,4 @@
 "use strict";
-/**
- * Integration tests for the referralEmailAction one-click email flow.
- *
- * Prerequisites: Firebase emulator must be running.
- *   firebase emulators:start --only firestore,functions
- *
- * Run with:
- *   npx tsx --test src/referralEmailAction.test.ts
- */
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
     var desc = Object.getOwnPropertyDescriptor(m, k);
@@ -42,6 +33,16 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+const content_1 = require("./agreements/content");
+/**
+ * Integration tests for the referralEmailAction one-click email flow.
+ *
+ * Prerequisites: Firebase emulator must be running.
+ *   firebase emulators:start --only firestore,functions
+ *
+ * Run with:
+ *   npx tsx --test src/referralEmailAction.test.ts
+ */
 const node_test_1 = require("node:test");
 const assert = __importStar(require("node:assert/strict"));
 const app_1 = require("firebase-admin/app");
@@ -95,7 +96,7 @@ const queryFirst = async (collection, field, value) => {
 };
 // Seed data IDs (matches seedLocalReferenceData)
 const ECO_ID = 'eco_new_haven';
-const ROUTE_ADDRESS = 'newhaven+introduction@inbound.example.org';
+const ROUTE_ADDRESS = 'referrals+new-haven@inbound.example.org';
 // ---------------------------------------------------------------------------
 // Seed emulator before tests
 // ---------------------------------------------------------------------------
@@ -108,6 +109,11 @@ const ROUTE_ADDRESS = 'newhaven+introduction@inbound.example.org';
         domain: 'makehaven.org',
         created_at: new Date().toISOString(),
     });
+    for (const type of content_1.ORG_REQUIRED_AGREEMENTS) {
+        await db.doc('org_agreement_acceptances/' + 'org_makehaven' + '_' + 'eco_new_haven' + '_' + type).set({
+            org_id: 'org_makehaven', ecosystem_id: 'eco_new_haven', agreement_type: type, version: content_1.AGREEMENT_VERSIONS[type]
+        });
+    }
     // Give MakeHaven an intake email so referral_new_intake notices (and tokens) are generated
     await db.collection('organizations').doc('org_makehaven').update({
         referral_intake_prefs: { intake_contact_email: 'intake@makehaven.org' },
@@ -126,7 +132,7 @@ async function createReferralAndGetTokens(uniqueId) {
         to_emails: [ROUTE_ADDRESS],
         cc_emails: [`testfounder${uniqueId}-${Date.now()}@example.com`],
         subject: 'Introduction: Test Founder',
-        text_body: `Hi team,\n\nIntroducing Test Founder who is building a startup.\n\nBest,\nJordan`,
+        text_body: `Hi team,\n\nIntroducing Test Founder who is building a startup.\n\nBest,\nJordan` + '\n--- NETWORK REFERRAL DATA ---\nintro_contact_permission:\n- [x] on_file\n--- END NETWORK REFERRAL DATA ---',
     });
     assert.equal(status, 200, `processInboundEmail failed: ${JSON.stringify(body)}`);
     assert.equal(body.auto_approved, true);

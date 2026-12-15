@@ -121,3 +121,47 @@ Two calls the brief describes that the bridge does not make: membership
 status as `partnerUpsertParticipation`, and coaching sessions as
 `partnerLogActivity`. Partners see that MakeHaven works with a member, but
 not "member since March" or "met last week". Both are additive.
+
+## Proposed coaching workflow
+
+Use the coaching app as a staff interface. Keep CiviCRM as the record of
+coaching appointments, private notes, consent and referral outcomes. Assign
+one server-side connector to own Nexus credentials, queue submissions and
+process responses. Extend the Drupal bridge for that role.
+
+The bridge source reviewed for this pilot has consent storage, a push queue
+and inbound referral events. Its NexusApiClient still needs destination
+lookup, referral submission and outgoing status reads. NexusInboundWorker
+currently creates a new completed Meeting for each referral event. That
+records receipt of a message, not completion of a referral. Use a dedicated
+referral activity keyed by the Nexus ID. Queue unresolved contacts for review
+and reconcile updates against the API so duplicates or events arriving out
+of order cannot reopen a closed case. These changes belong in the bridge
+and are separate from the Nexus release.
+
+1. Authenticate the coach and check their assignment to the founder locally.
+   Save the session in a restricted CiviCRM activity. A session save never
+   triggers a referral. Exclude private notes, files, assessments and contact
+   lists from outbound payloads and logs.
+2. Request `GET /partnerListDestinations?ecosystem_id=eco_new_haven`.
+   The signed member's own organization is omitted. Show name, tier,
+   `requires_founder_approval` and `support_offerings`. An empty array means
+   services are unconfirmed. Add `&service=funding` for an exact match.
+   Recheck the destination before sending. Categories describe services and
+   do not establish eligibility, capacity or available appointments.
+3. Record consent to the specific introduction separately from any directory
+   or data sharing choice. Show the founder the destination and a short
+   shareable request. Follow the person consent workflow above and use the
+   same person external ID. Send only the agreed request in the required
+   `notes` field of `POST /partnerCreateReferral`. Do not also BCC Nexus.
+4. Serialize sends by a unique CiviCRM referral activity ID. Keep it in
+   `referral_external_ref` for retries. Store the returned `referral_id`.
+   Check `GET /partnerListReferrals?ecosystem_id=eco_new_haven&direction=outgoing&referral_id=ID`.
+   This returns a single row in `referrals` with ID, status and outcome.
+   Stop on declined, expired, rejected or completed. A pending referral is
+   awaiting the receiving partner. An awaiting_founder request has not
+   reached the partner. Never treat a missing record as approval.
+5. Update the same local activity and assign follow-up to the coach.
+   Track incoming referrals separately using the existing received webhook.
+   Test approval, refusal, duplicate retries, withdrawn access and closure
+   with synthetic records before connecting real coaching sessions.

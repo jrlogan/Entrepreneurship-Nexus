@@ -1,3 +1,5 @@
+import { useViewer } from '../../data/AppDataContext';
+import { eligible, approval, destination } from './PartnerTrust';
 
 import React, { useState, useEffect, useRef } from 'react';
 import { ENUMS } from '../../domain/standards/enums';
@@ -69,9 +71,11 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
   const orgInputRef = useRef<HTMLInputElement>(null);
 
   // ESO / partner orgs that can receive a referral
-  const receivingOrgs = organizations.filter(
-    (o) => o.roles?.includes('eso') || o.roles?.includes('funder') || o.roles?.includes('resource')
-  );
+  const viewer = useViewer();
+  const matches = (o: Organization) => o.support_offerings?.some(n => form.supportNeeds.includes(n));
+  const receivingOrgs = organizations.filter(o => o.id !== viewer.orgId && eligible(o, viewer.ecosystemId))
+    .sort((a,b) => Number(!!matches(b)) - Number(!!matches(a)) || a.name.localeCompare(b.name));
+  const selected = receivingOrgs.find(o => o.id === form.receivingOrgId);
 
   // Client-type orgs for subject search
   const clientOrgs = organizations.filter(
@@ -128,14 +132,19 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
       setError('Please enter a venture or company name.');
       return;
     }
-    if (!form.receivingOrgId) {
+    if (!selected) {
       setError('Please select a receiving organization.');
       return;
     }
 
+    if (approval(selected) && !form.contactEmail.trim()) {
+      setError('Enter the founder’s email so they can approve this introduction.');
+      return;
+    }
     setIsSubmitting(true);
     try {
       const result = await callHttpFunction<Record<string, unknown>, { status: string; referral_id: string; subject_org_name: string }>('submitReferralForm', {
+        referring_org_id: viewer.orgId, ecosystem_id: viewer.ecosystemId,
         venture_name: form.ventureName.trim(),
         subject_org_id: form.subjectOrgId || null,
         receiving_org_id: form.receivingOrgId,
@@ -402,7 +411,7 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
               >
                 <option value="">Select organization…</option>
                 {receivingOrgs.map((org) => (
-                  <option key={org.id} value={org.id}>{org.name}</option>
+                  <option key={org.id} value={org.id}>{matches(org) ? 'Service match · ' : ''}{destination(org)}</option>
                 ))}
               </select>
             </div>
@@ -411,7 +420,7 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
               <textarea
                 className={FORM_TEXTAREA_CLASS}
                 rows={4}
-                placeholder="Any additional context about why you're making this referral, what you've discussed with the entrepreneur, etc."
+                placeholder="What help has the founder asked for? Leave out private coaching notes."
                 value={form.notes}
                 onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
               />
@@ -425,10 +434,10 @@ export const ReferralFormView: React.FC<ReferralFormViewProps> = ({
             disabled={isSubmitting || !form.allowIntroContact}
             className="px-5 py-2.5 rounded-lg bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
-            {isSubmitting ? 'Submitting…' : 'Submit Referral'}
+            {isSubmitting ? 'Submitting…' : selected && approval(selected) ? 'Request founder approval' : 'Submit Referral'}
           </button>
           <p className="text-xs text-gray-500">
-            The referral will appear in the receiving org's inbox.
+            {selected && approval(selected) ? 'The founder has seven days to approve before the partner receives anything.' : 'The receiving organization will see the referral in its inbox.'}
           </p>
         </div>
       </form>

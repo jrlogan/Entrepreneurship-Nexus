@@ -1,3 +1,4 @@
+import { eligible, approval, destination } from './PartnerTrust';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { Organization, Person, Referral } from '../../domain/types';
@@ -70,16 +71,15 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
     const targetOrgs = organizations.filter(o => 
         o.id !== currentOrgId && 
         o.id !== activeSubjectId && 
-        o.roles.includes('eso')
+        eligible(o, viewer.ecosystemId)
     );
 
     const recipient = targetOrgs.find(o => o.id === receivingOrgId);
-    const needsApproval = (recipient as { requires_founder_approval?: boolean })?.requires_founder_approval || recipient?.tax_status === 'for_profit' || recipient?.membership_tier === 'referral_partner'
-        || (recipient as { _membership_tier?: string } | undefined)?._membership_tier === 'referral_partner';
+    const needsApproval = recipient && approval(recipient);
     const [saving, setSaving] = useState(false);
     const handleSave = async () => {
         setFormError('');
-        if (!receivingOrgId) {
+        if (!recipient) {
             setFormError('Please select a recipient organization.');
             return;
         }
@@ -185,13 +185,13 @@ export const CreateReferralModal = ({ isOpen, onClose, onSave, subjectOrg, subje
                     <select id="referral-recipient-org" className={FORM_SELECT_CLASS} value={receivingOrgId} onChange={e => { setAgreed(false); setReceivingOrgId(e.target.value); }}>
                         <option value="">-- Select Partner --</option>
                         {targetOrgs.map(o => (
-                            <option key={o.id} value={o.id}>{o.name}</option>
+                            <option key={o.id} value={o.id}>{destination(o)}</option>
                         ))}
                     </select>
                 </div>
 
                 <div>
-                    <label htmlFor="referral-notes" className={FORM_LABEL_CLASS}>Introduction / Notes</label>
+                    <label htmlFor="referral-notes" className={FORM_LABEL_CLASS}>Request for help · omit private coaching notes</label>
                     <textarea 
                         id="referral-notes"
                         className={FORM_TEXTAREA_CLASS} 

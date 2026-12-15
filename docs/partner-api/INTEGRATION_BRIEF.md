@@ -228,6 +228,13 @@ the consent code.
 
 ## Step 4 — Referrals
 
+**Choose a destination** with a signed member key.
+`GET <FUNCTIONS_BASE_URL>/partnerListDestinations?ecosystem_id=<ECOSYSTEM_ID>`
+returns `destinations` with id, name, tier, requires_founder_approval and support_offerings.
+Add `&service=funding` for an exact service match. An empty service list means
+the services are unconfirmed. Verify the match with the partner.
+Keep coaching notes in your own system. Share only a founder-approved summary.
+
 **Send a referral** when an entrepreneur you work with asks to be introduced:
 
 `POST <FUNCTIONS_BASE_URL>/partnerCreateReferral`
@@ -244,11 +251,14 @@ the consent code.
 ```
 
 Write the note for the entrepreneur and receiving partner. Leave contact details out.
-For a for-profit or referral-only recipient, a successful submission can return
+For any recipient requiring founder approval, a successful submission can return
 `awaiting_founder`. The founder has seven days to approve. Until approval there
 is no partner referral or webhook. Keep the original external reference on retries.
 Do not resubmit a declined or expired request.
-Partner organization IDs are listed on the network's Organizations page.
+**Track one outgoing introduction** with
+`GET <FUNCTIONS_BASE_URL>/partnerListReferrals?ecosystem_id=<ECOSYSTEM_ID>&direction=outgoing&referral_id=ID`.
+Use the returned referral_id, status and outcome in the referrals array to update
+the same local activity. This works before approval and after decline or expiry.
 
 **Receive referrals** either by webhook (step 6) or by polling:
 `GET <FUNCTIONS_BASE_URL>/partnerListReferrals?ecosystem_id=<ECOSYSTEM_ID>&direction=incoming&status=pending`.

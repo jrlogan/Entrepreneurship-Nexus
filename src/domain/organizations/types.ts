@@ -82,6 +82,9 @@ export interface Organization {
    * partner terms; receives referrals and sees nothing else). See
    * functions/src/agreements/content.ts.
    */
+  _compact_signed?: boolean;
+  _membership_tier?: 'member' | 'referral_partner';
+  requires_founder_approval?: boolean;
   membership_tier?: 'member' | 'referral_partner';
   // HSDS Core Fields
   id: string;

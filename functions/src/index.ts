@@ -1,3 +1,5 @@
+import { setPartnerTier, onboardingContacts } from './partnerSetup';
+import { eligiblePartner, validId, validRoute, canSendFor } from './partnerRouting';
 import { integrationAllowed, staffPaused, paused as partnerPaused, control } from './pilotAccess';
 import { postmarkConfig, submitPostmark } from './postmark';
 import { FieldValue, FieldPath } from 'firebase-admin/firestore';
@@ -592,6 +594,7 @@ const resolveReceivingOrganization = async (receivingOrgName?: string, toEmails:
     // Case-insensitive fallback: search by lowercase name field if stored
     const byNameLower = await db.collection('organizations').where('name_lower', '==', receivingOrgName.toLowerCase()).limit(1).get();
     if (!byNameLower.empty) return byNameLower.docs[0];
+    return null;
   }
 
   const domains = toEmails
@@ -1215,9 +1218,17 @@ const renderNoticeContent = (notice: FirebaseFirestore.DocumentData) => {
   const ecosystemName: string | null = notice.payload?.ecosystem_name || null;
   const wrap = (content: string) => emailWrap(content, ecosystemName);
 
+  if (notice.type === 'agreement_reminder') {
+    const url = notice.payload.invite_url;
+    const text = 'Sign in with your existing organization account to review the current network agreements. Only an authorized representative should sign. Contact is limited to requested help. Marketing is prohibited.';
+    return {subject:'Review your organization’s Nexus agreements',textBody:text+'\n'+url,
+      htmlBody:wrap(emailP(text)+ctaButton('Review agreements',url))};
+  }
   if (notice.type === 'access_invite') {
     const inviteUrl = notice.payload?.invite_url || getAppBaseUrl();
     const invitedRole = humanizeRole(notice.payload?.invited_role || 'member');
+    const guidance = notice.payload?.invited_role === 'eso_admin'
+      ? 'After accepting, review your organization’s agreements in Join Network. Only an authorized representative should sign. Outreach is limited to requested help. Marketing is prohibited.' : '';
     return {
       subject: 'You have been invited to Entrepreneurship Nexus',
       textBody: [
@@ -1226,6 +1237,7 @@ const renderNoticeContent = (notice: FirebaseFirestore.DocumentData) => {
         `You have been invited to Entrepreneurship Nexus as ${invitedRole}.`,
         `Use this link to accept your invite: ${inviteUrl}`,
         '',
+        guidance,
         'If you already have an account, sign in with the invited email address before accepting.',
         '',
         'Thank you,',
@@ -1235,6 +1247,7 @@ const renderNoticeContent = (notice: FirebaseFirestore.DocumentData) => {
         emailH2('You\'ve been invited'),
         emailP(`You have been invited to join <strong>Entrepreneurship Nexus</strong> as a <strong>${invitedRole}</strong>.`),
         emailP('Entrepreneurship Nexus connects entrepreneurs with the right resources, coaches, and organizations in your ecosystem.'),
+        guidance ? emailP(guidance) : '',
         emailP('If you already have an account, sign in with this email address before accepting.'),
         ctaButton('Accept Invitation', inviteUrl),
       ].join('')),
@@ -1811,6 +1824,7 @@ const createReferralFromInboundMessage = async (args: {
     created_at: now,
   });
 
+  if (routing === 'awaiting_founder') await messageRef.update({review_status:'approved',approved_at:now,approved_by:approvedBy || 'system'});
   if (routing !== 'pending') return { referralId: routing === 'unavailable' ? null : referralRef.id,
     personId: person.id, organizationId: organization?.id || null };
   const receivingOrganization = await db.collection('organizations').doc(receivingOrgId).get();
@@ -1894,6 +1908,23 @@ const processInboundEmailPayload = async (payload: InboundEmailPayload) => {
   const route = routeMatch.empty ? null : routeMatch.docs[0].data();
 
   const senderEmail = normalize(payload.from_email);
+  const testSubject = String(payload.subject || '').trim();
+  if (/^Nexus BCC test/i.test(testSubject)) {
+    const code = testSubject.match(/^Nexus BCC test ([a-f0-9]{32})$/i)?.[1];
+    if (code && route?.is_active && route.activity_type === 'referral') {
+      await db.runTransaction(async tx => {
+        const found = await tx.get(db.collection('bcc_checks').where('id','==',code).limit(1));
+        if (found.empty) return;
+        const { ref } = found.docs[0];
+        const check = found.docs[0].data();
+        if (check?.id === code && check.expires > Date.now() && check.sender === mailbox(senderEmail)
+            && check.route === routeMatch.docs[0].id) {
+          tx.set(ref,{received:true},{merge:true});
+        }
+      });
+    }
+    return {ok:true,diagnostic:true};
+  }
   const providerMessageId = payload.provider_message_id || null;
   const messageIdHeader = payload.message_id_header || null;
 
@@ -1992,14 +2023,19 @@ const processInboundEmailPayload = async (payload: InboundEmailPayload) => {
   // Fallback: if the sender belongs to a known org (via authorized_sender_domains) and no other
   // receiving org is found, assume they are introducing to their own org (self-intake pattern).
   let receivingOrganization = await resolveReceivingOrganization(receivingOrgName, payload.to_emails || []);
-  if (!receivingOrganization && senderDomainInfo.match?.organization_id) {
+  if (!receivingOrgName && !receivingOrganization && senderDomainInfo.match?.organization_id) {
     const senderOrg = await db.collection('organizations').doc(senderDomainInfo.match.organization_id).get();
     if (senderOrg.exists) {
       receivingOrganization = senderOrg;
     }
   }
 
+  const routeEligible = !!resolvedEcosystemId && !!referringOrgId && !!receivingOrganization &&
+    await validRoute(db,referringOrgId,receivingOrganization.id,resolvedEcosystemId);
   const needsReviewReasons = [
+    ...(!routeEligible ? ['check_partner_agreements'] : []),
+    ...(route && !route.is_active ? ['inactive_route'] : []),
+    ...(!['on_file','newly_confirmed'].includes(introContactPermission) ? ['confirm_founder_permission'] : []),
     ...(clientEmail ? [] : ['missing_client_email']),
     ...(senderDomainInfo.match ? [] : ['unknown_sender_domain']),
     ...(receivingOrganization ? [] : ['unknown_receiving_org']),
@@ -2059,9 +2095,7 @@ const processInboundEmailPayload = async (payload: InboundEmailPayload) => {
     needsReviewReasons.length === 0 &&
     !!clientEmail &&
     !!receivingOrganization &&
-    senderDomainInfo.match?.access_policy !== 'blocked' &&
-    senderDomainInfo.match?.access_policy !== 'invite_only' &&
-    senderDomainInfo.match?.access_policy !== 'request_access';
+    senderDomainInfo.match?.access_policy === 'approved';
 
   if (canAutoApprove && clientEmail && receivingOrganization) {
     const autoApproveResult = await createReferralFromInboundMessage({
@@ -2080,8 +2114,8 @@ const processInboundEmailPayload = async (payload: InboundEmailPayload) => {
       ok: true,
       inbound_message_id: inboundMessageRef.id,
       parse_result_id: parseResultRef.id,
-      review_required: false,
-      auto_approved: true,
+      review_required: !autoApproveResult.referralId,
+      auto_approved: !!autoApproveResult.referralId,
       referral_id: autoApproveResult.referralId,
       person_id: autoApproveResult.personId,
     };
@@ -2160,6 +2194,10 @@ export const approveInboundMessage = onRequest({ invoker: 'public' }, async (req
     return;
   }
 
+  if (req.body?.permission_confirmed !== true || !await validRoute(db,finalReferringOrgId,finalReceivingOrgId,ecosystemId) ||
+      !auth.memberships.some(m=>m.system_role==='platform_admin' || (m.system_role==='ecosystem_manager' && m.ecosystem_id===ecosystemId))) {
+    res.status(403).json({error:'Confirm founder permission and select a signed member sender and signed recipient in this network.'});return;
+  }
   const result = await createReferralFromInboundMessage({
     message,
     messageRef: messageDoc.ref,
@@ -2174,6 +2212,7 @@ export const approveInboundMessage = onRequest({ invoker: 'public' }, async (req
     approvedBy: auth.uid,
   });
 
+  if (!result.referralId) {res.status(409).json({error:'Introduction unavailable.'});return;}
   await logAudit('inbound_message_approved', auth.uid, {
     inbound_message_id: message.id,
     referral_id: result.referralId,
@@ -2711,6 +2750,24 @@ export const createInvite = onRequest({ invoker: 'public' }, async (req, res) =>
     return;
   }
 
+  if (req.body?.onboarding === true) {
+    if (manager.person.get('system_role') !== 'platform_admin' || invitedRole !== 'eso_admin' || !singleAddress(email)) {
+      res.status(403).json({error:'Choose one partner administrator.'}); return;
+    }
+    const org=await db.collection('organizations').doc(organizationId).get();
+    if (!org.get('roles')?.includes('eso') || org.get('status')==='archived' || !org.get('ecosystem_ids')?.includes(ecosystemId) ||
+        await partnerPaused(db,organizationId)) {res.status(409).json({error:'Partner unavailable.'});return;}
+    const {admins}=await onboardingContacts(db,organizationId,ecosystemId);
+    const reminder=admins.includes(email);
+    if (reminder !== req.body.reminder) {res.status(409).json({error:'Administrator status changed. Refresh and verify the recipient.'});return;}
+    if (reminder) {
+      const url=getAppBaseUrl()+'?view=join_network&eco='+encodeURIComponent(ecosystemId)+'&org='+encodeURIComponent(organizationId);
+      const delivery=await sendNotice('agreement_reminder',email,{sending_org_id:organizationId,invite_url:url});
+      await logAudit('agreement_reminder',manager.uid,{organization_id:organizationId,ecosystem_id:ecosystemId});
+      res.json({ok:true,email_status:delivery?.get('status'),invite_url:url});return;
+    }
+  }
+
   // Prevent duplicate invites: if a pending invite already exists for the same
   // email + organization + ecosystem, return it rather than creating another.
   const existingQuery = await db.collection('invites')
@@ -2722,6 +2779,14 @@ export const createInvite = onRequest({ invoker: 'public' }, async (req, res) =>
     .get();
   if (!existingQuery.empty) {
     const existing = existingQuery.docs[0].data() as InviteRecord;
+    if (req.body?.onboarding === true && existing.invited_role === 'eso_admin' && !isExpired(existing.expires_at)) {
+      const doc=existingQuery.docs[0];
+      if (Date.parse(existing.last_sent_at || existing.created_at)>Date.now()-day) {
+        res.status(409).json({error:'Already invited in the past day. The previous link is still valid.'});return;
+      }
+      await renewInvitation(doc,manager,res);
+      return;
+    }
     if (!isExpired(existing.expires_at)) {
       res.status(409).json({
         error: `A pending invite for ${email} already exists. Use "Resend" to send another email, or revoke the existing invite first.`,
@@ -3237,17 +3302,23 @@ export const resendInvite = onRequest({ invoker: 'public' }, async (req, res) =>
     return;
   }
 
+  await renewInvitation(inviteDoc,manager,res);
+});
+
+async function renewInvitation(inviteDoc:FirebaseFirestore.DocumentSnapshot, manager:{uid:string;person:FirebaseFirestore.DocumentSnapshot}, res:any) {
+  const invite=inviteDoc.data()!;
+  if (!['pending','expired'].includes(invite.status)) {res.status(409).json({error:'This invitation is no longer pending.'});return;}
   const now = new Date().toISOString();
   const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 14).toISOString();
   const nextToken = generateInviteToken();
-  await inviteDoc.ref.set({
+  await inviteDoc.ref.update({
     status: 'pending',
     expires_at: expiresAt,
     last_sent_at: now,
     updated_at: now,
     token_hash: hashInviteToken(nextToken),
     token_last4: nextToken.slice(-4),
-  }, { merge: true });
+  }, {lastUpdateTime:inviteDoc.updateTime!});
 
   const inviteUrl = `${getAppBaseUrl()}?invite=${nextToken}`;
   const delivery = await sendNotice('access_invite', invite.email, {
@@ -3262,7 +3333,7 @@ export const resendInvite = onRequest({ invoker: 'public' }, async (req, res) =>
 
   await logAudit('invite_resent', manager.uid, { invite_id: invite.id });
   res.json({ ok: true, invite_url: inviteUrl, email_status: delivery?.get('status') });
-});
+}
 
 export const revokeInvite = onRequest({ invoker: 'public' }, async (req, res) => {
   if (handlePreflight(req, res)) {
@@ -4685,6 +4756,7 @@ export {
   partnerCreateReferral,
   partnerUpdateReferral,
   partnerListReferrals,
+  partnerListDestinations,
   partnerLogActivity,
 } from './partnerApi';
 
@@ -5783,7 +5855,7 @@ export const submitReferralForm = onRequest({ invoker: 'public' }, async (req, r
   }
   const person = staffDoc.data()!;
   const referringPersonId = uid;
-  const referringOrgId: string | null = req.body.referring_org_id || person.primary_organization_id || person.organization_id || null;
+  const referringOrgId: string | null = req.body.referring_org_id || person.organization_id || person.primary_organization_id || null;
   // Person docs store ecosystem_id (primary_ecosystem_id was never written
   // anywhere — referrals created here used to get ecosystem_id: '' and were
   // invisible to every ecosystem-scoped query).
@@ -5812,16 +5884,9 @@ export const submitReferralForm = onRequest({ invoker: 'public' }, async (req, r
     res.status(400).json({ error: 'Confirm permission for an introduction to another organization.' });
     return;
   }
-  if (!referringOrgId || !(await getActiveMembershipsForPerson(referringPersonId)).some(m =>
-      m.organization_id === referringOrgId && m.ecosystem_id === ecosystemId &&
-      ['eso_admin', 'eso_staff', 'eso_coach'].includes(m.system_role))) {
-    res.status(403).json({ error: 'An active staff membership is required.' });
-    return;
-  }
-  const sender = await db.collection('organizations').doc(referringOrgId).get();
-  const receiver = await db.collection('organizations').doc(receiving_org_id).get();
-  if (sender.get('membership_tier') === 'referral_partner' || !receiver.get('ecosystem_ids')?.includes(ecosystemId)) {
-    res.status(403).json({ error: 'Check partner access and network membership.' });
+  if (!referringOrgId || !await canSendFor(db,uid,referringOrgId,ecosystemId) ||
+      !await validRoute(db,referringOrgId,receiving_org_id,ecosystemId)) {
+    res.status(403).json({ error: 'Use your own signed member organization and choose a signed partner in this network.' });
     return;
   }
   // Resolve or upsert the subject org
@@ -6113,10 +6178,84 @@ export const pilotAdmin = onRequest({ invoker: 'public' }, async (req,res) => {
   if (req.method !== 'POST') { res.sendStatus(405); return; }
   const operator = await requirePlatformAdmin(req,res);
   if (!operator) return;
+  if (['contacts','tier'].includes(req.body?.action)) {
+    const {id,ecosystem_id:eco,previous,value}=req.body;
+    if (!validId(id) || !validId(eco)) {res.sendStatus(400);return;}
+    if (req.body.action==='contacts') {
+      res.json(await onboardingContacts(db,id,eco));return;
+    }
+    if (!await setPartnerTier(db,operator.uid,id,eco,previous,value)) {
+      res.status(409).json({error:'Partner tier changed or unavailable. Refresh and try again.'});return;
+    }
+    res.json({ok:true});return;
+  }
   if (!await changePilot(db,operator.uid,req.body || {})) { res.sendStatus(400); return; }
   res.json(await pilotSnapshot(db,operator.uid));
 });
 
 export const monitorPilot = onSchedule({schedule:'0 * * * *',timeZone:'America/New_York'}, async () => {
   await sendPilotReport(db);
+});
+
+// A BCC diagnostic never creates a person, referral, approval request or outbound notice.
+export const referralEmailCheck = onRequest({invoker:'public'},async(req,res)=>{
+  if(handlePreflight(req,res)) return;
+  setCors(res);
+  if(req.method!=='POST'){res.sendStatus(405);return;}
+  const auth=await requireUserAuth(req,res);
+  if(!auth) return;
+  const {organization_id:org, ecosystem_id:eco, check_id:id}=req.body || {};
+  if(!await canSendFor(db,auth.uid,org,eco) || (await eligiblePartner(db,org,eco))?.tier!=='member'){
+    res.status(403).json({error:'Use a signed member organization linked to your account.'});return;
+  }
+  const email=normalize((await db.doc('people/'+auth.uid).get()).get('email'));
+  const domain=(await findAuthorizedSenderDomain(eco,email)).match;
+  const routes=await db.collection('inbound_routes').where('ecosystem_id','==',eco).get();
+  const route=routes.docs.find(r=>r.get('is_active') && r.get('activity_type')==='referral');
+  if(!route || !singleAddress(email) || domain?.organization_id!==org || domain?.access_policy!=='approved'){
+    res.status(409).json({error:'An approved work email domain and active referral route are required. Ask the network administrator.'});return;
+  }
+  const ref=db.doc('bcc_checks/'+hash(JSON.stringify([auth.uid,org,eco])));
+  if(id){
+    const data=(await ref.get()).data();
+    res.json({status:data?.id!==id?'expired':data?.received?'received':data?.expires>Date.now()?'waiting':'expired'});return;
+  }
+  const code=randomBytes(16).toString('hex');
+  await ref.set({id:code,sender:mailbox(email),route:route.id,expires:Date.now()+1800000});
+  res.json({check_id:code,to:email,bcc:route.get('route_address'),subject:'Nexus BCC test '+code});
+});
+
+// Self-introductions carry a founder's own explicit request. A request for
+// access to a venture is restricted to the caller's signed member organization.
+export const submitOwnRequest = onRequest({invoker:'public'},async(req,res)=>{
+  if(handlePreflight(req,res)) return;
+  setCors(res);
+  if(req.method!=='POST'){res.sendStatus(405);return;}
+  const auth=await requireUserAuth(req,res);
+  if(!auth) return;
+  const {intake_type:kind,ecosystem_id:eco,referring_org_id:from,receiving_org_id:to,notes}=req.body || {};
+  const self=kind==='self_introduction';
+  if((!self && kind!=='access_request') || !validId(eco) || !validId(from) || !validId(to) || from===to ||
+    typeof notes!=='string' || !notes.trim() || notes.length>4000){res.sendStatus(400);return;}
+  if(!self && !await canSendFor(db,auth.uid,from,eco)){res.sendStatus(403);return;}
+  const ref=db.collection('referrals').doc();
+  const ok=await db.runTransaction(async tx=>{
+    const [person,source,target]=await tx.getAll(auth.person.ref,db.doc('organizations/'+from),db.doc('organizations/'+to));
+    if(!source.get('ecosystem_ids')?.includes(eco) || !target.get('ecosystem_ids')?.includes(eco) ||
+      target.get('status')==='archived' || source.get('status')==='archived' || person.get('status')==='revoked') return false;
+    if(self) {
+      if(person.get('system_role')!=='entrepreneur' || (person.get('organization_id') || person.get('primary_organization_id'))!==from ||
+        !await eligiblePartner(db,to,eco,tx)) return false;
+      const email=person.get('email');
+      if(email && (await tx.get(db.doc('outreach_preferences/'+mailbox(email)))).get('blocked')?.includes(to)) return false;
+    } else if((await eligiblePartner(db,from,eco,tx))?.tier!=='member' ||
+      target.get('roles')?.some((r:string)=>['eso','resource','funder'].includes(r))) return false;
+    const now=new Date().toISOString();
+    tx.create(ref,{id:ref.id,ecosystem_id:eco,referring_org_id:from,receiving_org_id:to,subject_org_id:from,
+      subject_person_id:auth.uid,referring_person_id:auth.uid,date:now,delivered_at:now,created_at:now,
+      status:'pending',notes,intake_type:kind,entrepreneur_agreed:self,source:'manual_ui'});
+    return true;
+  });
+  if(!ok){res.status(403).json({error:'Check your organization and partner eligibility.'});return;}
+  res.json({ok:true,referral_id:ref.id});
 });

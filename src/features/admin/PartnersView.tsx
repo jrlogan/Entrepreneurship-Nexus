@@ -1,3 +1,4 @@
+import { PartnerActions } from './PartnerActions';
 import { PilotPanel } from './PilotPanel';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Ecosystem, Organization, SystemRole } from '../../domain/types';
@@ -15,7 +16,7 @@ const orgAgreementsRepo = new FirebaseOrgAgreementsRepo();
 /**
  * Partners — the network operator's view of who has joined.
  *
- * Invite a partner organization (creates the organization and an admin invite
+ * Invite a new partner organization (creates the organization and an admin invite
  * for its contact), and see where each partner is: invited, signed, connected.
  * Joining itself is done by the partner's admin (PartnerOnboardingView).
  */
@@ -97,6 +98,10 @@ export const PartnersView = ({
       setError('Organization name and contact email are required.');
       return;
     }
+    if (partners.some(o=>o.name.trim().toLowerCase()===form.name.trim().toLowerCase())) {
+      setError('This organization is already listed. Open Onboarding & access below.');
+      return;
+    }
     setBusy(true);
     try {
       const orgId = `org_${form.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}_${Date.now().toString(36)}`;
@@ -119,7 +124,7 @@ export const PartnersView = ({
         ecosystem_ids: [ecosystem.id],
       } as Organization);
       if (!isDemo) {
-        const result = await callHttpFunction<Record<string, string>, { invite_url: string }>('createInvite', {
+        const result = await callHttpFunction<Record<string, string>, { invite_url: string; email_status?: string }>('createInvite', {
           email: form.contactEmail.trim().toLowerCase(),
           invited_role: 'eso_admin',
           organization_id: orgId,
@@ -129,6 +134,7 @@ export const PartnersView = ({
             : `${form.contactName.trim() ? `${form.contactName.trim()}, you` : 'You'} are invited to connect ${form.name.trim()} to ${ecosystem.name}. After signing in you will review and sign the network agreements, then get the integration guide for your system.`,
         });
         setInviteUrl(result.invite_url);
+        if (result.email_status !== 'sent') setError('Email status — '+(result.email_status || 'unconfirmed')+'.');
       } else {
         setInviteUrl(`${window.location.origin}/?invite=demo`);
       }
@@ -148,7 +154,7 @@ export const PartnersView = ({
     const total = requiredAgreementsFor(membershipTierOf(org)).length;
     if (s.signedCount === total) return { text: `Signed ${s.signedAt ? new Date(s.signedAt).toLocaleDateString() : ''}`, tone: 'bg-emerald-100 text-emerald-800' };
     if (s.signedCount > 0) return { text: `${s.signedCount} of ${total} signed`, tone: 'bg-amber-100 text-amber-800' };
-    return { text: 'Invited — not signed', tone: 'bg-rose-100 text-rose-800' };
+    return { text: 'Agreements pending', tone: 'bg-rose-100 text-rose-800' };
   };
 
   return (
@@ -156,13 +162,13 @@ export const PartnersView = ({
       <div>
         <h2 className="text-2xl font-bold text-gray-800">Partners in {ecosystem.name}</h2>
         <p className="mt-1 text-sm text-gray-600">
-          A partner joins in three steps: you invite its admin, the admin signs the network agreements, and their developer connects
-          their system using the integration guide. A partner that has not signed sees only its own records and cannot get an API key.
+          For an existing organization, open Onboarding &amp; access below. Its authorized admin signs the agreements.
+          Members can send referrals. Referral partners receive only founder-approved introductions. Integration is optional.
         </p>
       </div>
       {!isDemo && viewerRole === 'platform_admin' && <PilotPanel partners={partners}/>}
 
-      <Card title="Invite a partner organization">
+      <Card title="Invite a new partner organization">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className={FORM_LABEL_CLASS}>Organization name</label>
@@ -259,11 +265,13 @@ export const PartnersView = ({
                         {outreach.paused.includes(org.id) ? 'Resume optional email' : 'Pause optional email'}
                       </button>
                     </>}
+                    {membershipTierOf(org) === 'member' && <span className="text-xs font-medium">Member tier</span>}
                     {membershipTierOf(org) === 'referral_partner' && (
                       <span className="rounded-full bg-purple-100 px-2.5 py-1 text-xs font-semibold text-purple-800">Referral partner</span>
                     )}
                     <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${status.tone}`}>{status.text}</span>
                   </span>
+                  {!isDemo && viewerRole==='platform_admin' && <PartnerActions org={org} eco={ecosystem.id} refresh={onRefresh} />}
                 </li>
               );
             })}

@@ -10,7 +10,9 @@ import { CreateReferralModal } from './CreateReferralModal';
 import { ReferralFormView } from './ReferralFormView';
 import { callHttpFunction } from '../../services/httpFunctionClient';
 import { queryCollection, whereEquals } from '../../services/firestoreClient';
-import type { InboundRoute } from '../../domain/inbound/types';
+import { eligible, PartnerTrust, approval } from './PartnerTrust';
+import { FirstReferral } from './FirstReferral';
+import { membershipTierOf } from '../../domain/agreements/types';
 
 export const ReferralsView = ({
     currentUser,
@@ -60,7 +62,6 @@ export const ReferralsView = ({
     const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
     const [feedbackTone, setFeedbackTone] = useState<'success' | 'error'>('success');
     const [isProcessing, setIsProcessing] = useState(false);
-    const [inboundRoutes, setInboundRoutes] = useState<InboundRoute[]>([]);
     const [showEmailTemplate, setShowEmailTemplate] = useState(false);
     const [templateCopied, setTemplateCopied] = useState<'to' | 'bcc' | 'subject' | 'body' | null>(null);
 
@@ -72,10 +73,6 @@ export const ReferralsView = ({
     // Account/invite status for the selected referral's subject person
     const [subjectAccountStatus, setSubjectAccountStatus] = useState<'loading' | 'has_account' | 'invited' | 'not_invited' | null>(null);
     const [isSendingAccountInvite, setIsSendingAccountInvite] = useState(false);
-
-    useEffect(() => {
-        queryCollection<InboundRoute>('inbound_routes').then(setInboundRoutes).catch(() => {});
-    }, []);
 
     useEffect(() => {
         if (!selectedReferral?.subject_person_id) {
@@ -162,6 +159,10 @@ export const ReferralsView = ({
                 ...newReferral
             } as Referral);
             setIsCreateModalOpen(false);
+            const target = organizations.find(o=>o.id===newReferral.receiving_org_id);
+            setFeedbackTone('success');
+            setFeedbackMessage(target && approval(target) ? 'Waiting for founder approval for up to seven days. The partner will only receive an approved introduction.' : 'Referral submitted. Follow its progress in Outgoing.');
+            setActiveTab('outgoing');
             onRefresh?.();
         } catch (error) {
             throw error;
@@ -514,12 +515,6 @@ export const ReferralsView = ({
         const subOrg = organizations.find(o => o.id === ref.subject_org_id);
         const refOrg = organizations.find(o => o.id === ref.referring_org_id);
         const recOrg = organizations.find(o => o.id === ref.receiving_org_id);
-        const bccRoute = inboundRoutes.find(r =>
-            r.ecosystem_id === viewer.ecosystemId &&
-            r.activity_type === 'referral' &&
-            r.is_active
-        );
-
         const firstName = subjectPerson?.first_name || '[Client First Name]';
         const fullName = subjectPerson ? `${subjectPerson.first_name} ${subjectPerson.last_name}` : '[Client Name]';
         const clientOrg = subOrg?.name || '[Client Organization]';
@@ -528,14 +523,11 @@ export const ReferralsView = ({
 
         return {
             to: subjectPerson?.email || '[client email]',
-            bcc: bccRoute?.route_address || '[BCC tracking address — set up in Inbound Intake]',
-            hasBcc: !!bccRoute,
             subject: `Introduction: ${senderOrg} → ${receiverOrg}`,
             body: `Hi ${firstName},
 
 I'm reaching out from ${senderOrg}. We received an introduction from ${senderOrg === refOrg?.name ? 'our network' : refOrg?.name || 'a partner'} and wanted to connect regarding ${clientOrg}.
 
-${ref.notes ? `Background note:\n"${ref.notes}"\n` : ''}
 I'd love to learn more about what you're working on and how we might be able to help. [Add your specific next step here — e.g. schedule a call, visit our space, apply to a program.]
 
 [Your Name]
@@ -664,35 +656,15 @@ ${receiverOrg}
         : false;
     const isAcceptanceEmailValid = !sendAcceptanceEmail || !!acceptanceEmailMessage.trim();
 
-    // Generic intro email template for the page-level template block
-    const bccRoute = inboundRoutes.find(r =>
-        r.ecosystem_id === viewer.ecosystemId &&
-        r.activity_type === 'referral' &&
-        r.is_active
-    );
-    const genericTemplate = {
-        bcc: bccRoute?.route_address || null,
-        subject: `Introduction: [Your Organization] → [Receiving Organization]`,
-        body: `Hi [Client First Name],
-
-I'm reaching out from [Your Organization]. We received a referral from [Referring Organization] and wanted to connect with you about [Client Organization / Venture Name].
-
-[Referral note or context from the system:]
-"[Paste the referral note here]"
-
-I'd love to learn more about what you're working on and how we can help. [Add your specific next step — e.g. schedule a call, visit our space, apply to a program.]
-
-[Your Name]
-[Your Title]
-[Your Organization]
-[Phone / Calendar link]`,
-    };
+    const canSend = viewerOrg && eligible(viewerOrg,viewer.ecosystemId) && membershipTierOf(viewerOrg) === 'member';
+    const latest = allReferrals.filter(r=>r.referring_org_id===currentOrgId)
+      .sort((a,b)=>String(b.date).localeCompare(String(a.date)))[0];
 
     return (
         <div className="space-y-6">
              <div className="flex justify-between items-center">
                  <h2 className="text-2xl font-bold text-gray-800">Referrals</h2>
-                 {viewerOrg?.membership_tier !== 'referral_partner' && <div className="flex items-center gap-2">
+                 {canSend && <div className="flex items-center gap-2">
                      <button
                         onClick={() => { setShowReferralForm(false); setIsCreateModalOpen(true); }}
                         className="px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700 text-sm font-medium"
@@ -709,7 +681,7 @@ I'd love to learn more about what you're working on and how we can help. [Add yo
              </div>
              <p className="text-sm text-slate-600">Use referrals only for help the entrepreneur requested. Never send sales pitches or add contacts to a mailing list. Respect requests to stop.</p>
 
-             {showReferralForm && (
+             {canSend && showReferralForm && (
                  <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
                      <ReferralFormView
                          currentUser={currentUser}
@@ -719,87 +691,10 @@ I'd love to learn more about what you're working on and how we can help. [Add yo
                  </div>
              )}
 
-             {/* Intro Email Template — for ESO staff to copy into their own email client / CRM */}
-             {!isSystemAdmin && currentUser.system_role !== 'entrepreneur' && (
-                 <div className="rounded-lg border border-slate-200 overflow-hidden">
-                     <button
-                         type="button"
-                         onClick={() => setShowEmailTemplate(v => !v)}
-                         className="w-full flex items-center justify-between px-4 py-3 bg-slate-50 hover:bg-slate-100 text-left transition-colors"
-                     >
-                         <div className="flex items-center gap-2">
-                             <span className="text-sm font-semibold text-slate-700">Intro Email Template</span>
-                             <span className="text-xs text-slate-400">Copy this into your email client or CRM as a starting point for referral introductions</span>
-                         </div>
-                         <span className="text-slate-400 text-xs ml-4 shrink-0">{showEmailTemplate ? '▲ Hide' : '▼ Show'}</span>
-                     </button>
-
-                     {showEmailTemplate && (
-                         <div className="p-4 space-y-4 bg-white border-t border-slate-200">
-                             <div className="rounded bg-blue-50 border border-blue-200 px-3 py-2 text-xs text-blue-800 space-y-1">
-                                 <p>Send this from your own inbox. BCC the tracking address so the system automatically logs the outreach.</p>
-                                 <p>Fill in every <strong>[bracket]</strong> before sending — the referral note can be copied from the specific referral record.</p>
-                                 <p><strong>To field:</strong> You can put the entrepreneur&rsquo;s email, the receiving ESO&rsquo;s email, or both — the system detects who is who by domain. CC is also fine for either party.</p>
-                             </div>
-
-                             {/* BCC address */}
-                             <div className="space-y-1">
-                                 <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide">BCC (Tracking Address)</div>
-                                 {genericTemplate.bcc ? (
-                                     <div className="flex items-center gap-2">
-                                         <code className="flex-1 text-sm bg-slate-50 border border-slate-200 rounded px-3 py-2 text-slate-800">{genericTemplate.bcc}</code>
-                                         <button
-                                             type="button"
-                                             onClick={() => void copyField(genericTemplate.bcc!, 'bcc')}
-                                             className="shrink-0 text-xs px-3 py-2 rounded border border-slate-200 text-slate-600 hover:bg-slate-100"
-                                         >
-                                             {templateCopied === 'bcc' ? '✓ Copied' : 'Copy'}
-                                         </button>
-                                     </div>
-                                 ) : (
-                                     <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-2">
-                                         No active inbound route configured for this ecosystem — set one up in <strong>Inbound Intake</strong> to get your tracking address.
-                                     </p>
-                                 )}
-                             </div>
-
-                             {/* Subject */}
-                             <div className="space-y-1">
-                                 <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Subject Line</div>
-                                 <div className="flex items-center gap-2">
-                                     <code className="flex-1 text-sm bg-slate-50 border border-slate-200 rounded px-3 py-2 text-slate-800">{genericTemplate.subject}</code>
-                                     <button
-                                         type="button"
-                                         onClick={() => void copyField(genericTemplate.subject, 'subject')}
-                                         className="shrink-0 text-xs px-3 py-2 rounded border border-slate-200 text-slate-600 hover:bg-slate-100"
-                                     >
-                                         {templateCopied === 'subject' ? '✓ Copied' : 'Copy'}
-                                     </button>
-                                 </div>
-                             </div>
-
-                             {/* Body */}
-                             <div className="space-y-1">
-                                 <div className="flex items-center justify-between">
-                                     <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Email Body</div>
-                                     <button
-                                         type="button"
-                                         onClick={() => void copyField(genericTemplate.body, 'body')}
-                                         className="text-xs px-3 py-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-100"
-                                     >
-                                         {templateCopied === 'body' ? '✓ Copied' : 'Copy body'}
-                                     </button>
-                                 </div>
-                                 <pre className="text-sm bg-slate-50 border border-slate-200 rounded p-3 text-slate-800 whitespace-pre-wrap leading-relaxed font-sans">{genericTemplate.body}</pre>
-                             </div>
-
-                             <p className="text-xs text-slate-400">
-                                 When you open a specific referral record, the template there will be pre-filled with that client's name, org, and referral notes — ready to copy in one click.
-                             </p>
-                         </div>
-                     )}
-                 </div>
-             )}
+             {viewerOrg && <PartnerTrust org={viewerOrg} />}
+             {canSend ? <FirstReferral key={currentOrgId+viewer.ecosystemId} org={currentOrgId} eco={viewer.ecosystemId}
+               organizations={organizations} latest={latest} track={()=>{setActiveTab('outgoing');setFilterStatus('all');if(latest) handleOpen(latest);}} />
+               : <p className="rounded bg-slate-50 p-3 text-sm">Sending requires a network member with current agreements. Referral partners can respond to approved introductions.</p>}
 
              {/* Tabs */}
              <div className="border-b border-gray-200">
@@ -1070,19 +965,10 @@ I'd love to learn more about what you're working on and how we can help. [Add yo
                                     </button>
                                     {showEmailTemplate && (
                                         <div className="p-4 space-y-3 bg-white border-t border-slate-200">
-                                            {!tmpl.hasBcc && (
-                                                <div className="rounded bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
-                                                    No active inbound route found for this ecosystem. Set one up in <strong>Inbound Intake</strong> so the BCC address auto-populates here.
-                                                </div>
-                                            )}
-                                            <div className="rounded bg-blue-50 border border-blue-200 px-3 py-2 text-xs text-blue-800">
-                                                Send this email from your own inbox. BCC the tracking address so the system automatically logs the outreach against this referral.
-                                            </div>
-
+                                            <p>Send from your inbox without BCC. This referral is already logged.</p>
                                             {/* Field rows */}
                                             {[
                                                 { label: 'To', value: tmpl.to, field: 'to' as const },
-                                                { label: 'BCC', value: tmpl.bcc, field: 'bcc' as const },
                                                 { label: 'Subject', value: tmpl.subject, field: 'subject' as const },
                                             ].map(({ label, value, field }) => (
                                                 <div key={field} className="flex items-center gap-2">

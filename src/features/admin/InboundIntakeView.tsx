@@ -242,12 +242,14 @@ export const InboundIntakeView = () => {
 
   const approveMessage = async () => {
     if (!selectedMessage) return;
+    if (!window.confirm('Have you verified that the founder requested this introduction and agreed to follow-up from the selected organization?')) return;
     setIsApproving(true);
     setError(null);
     try {
       await callHttpFunction('approveInboundMessage', {
         inbound_message_id: selectedMessage.id,
         ...reviewData,
+        permission_confirmed: true,
       });
       setSelectedMessage(null);
       await loadData();

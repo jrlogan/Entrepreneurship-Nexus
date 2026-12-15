@@ -23,7 +23,7 @@ export class FirebaseReferralsRepo {
         date: referral.date || now,
     };
     if (referral.intake_type === 'self_introduction' || referral.intake_type === 'access_request') {
-      await setDocument('referrals', referral.id, doc);
+      await callHttpFunction('submitOwnRequest', doc);
     } else {
       await callHttpFunction('submitReferralForm', {
         receiving_org_id: referral.receiving_org_id, subject_person_id: referral.subject_person_id,

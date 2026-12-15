@@ -1,23 +1,4 @@
 "use strict";
-/**
- * Integration tests for the inbound email pipeline.
- *
- * Prerequisites: Firebase emulator must be running.
- *   firebase emulators:start --only firestore,functions
- *
- * Run with:
- *   npm run test:integration
- *
- * Tests cover:
- *  1. Trusted sender + routed address → auto-approve → referral created
- *  2. Trusted sender + NO route → auto-route via domain → auto-approve
- *  3. Unknown sender domain → stored as needs_review
- *  4. Trusted sender but missing client email → stored as needs_review
- *  5. Duplicate email (same provider_message_id) → deduplicated
- *  6. Manual approval of a needs_review message
- *  7. Client matched via secondary email
- *  8. Sender (referring person) matched via secondary email
- */
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
     var desc = Object.getOwnPropertyDescriptor(m, k);
@@ -52,6 +33,26 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+const content_1 = require("./agreements/content");
+/**
+ * Integration tests for the inbound email pipeline.
+ *
+ * Prerequisites: Firebase emulator must be running.
+ *   firebase emulators:start --only firestore,functions
+ *
+ * Run with:
+ *   npm run test:integration
+ *
+ * Tests cover:
+ *  1. Trusted sender + routed address → auto-approve → referral created
+ *  2. Trusted sender + NO route → auto-route via domain → auto-approve
+ *  3. Unknown sender domain → stored as needs_review
+ *  4. Trusted sender but missing client email → stored as needs_review
+ *  5. Duplicate email (same provider_message_id) → deduplicated
+ *  6. Manual approval of a needs_review message
+ *  7. Client matched via secondary email
+ *  8. Sender (referring person) matched via secondary email
+ */
 const node_test_1 = require("node:test");
 const assert = __importStar(require("node:assert/strict"));
 const app_1 = require("firebase-admin/app");
@@ -90,14 +91,20 @@ const queryFirst = async (collection, field, value) => {
 };
 // Seed data IDs (matches seedLocalReferenceData)
 const ECO_ID = 'eco_new_haven';
+const permission = '\n--- NETWORK REFERRAL DATA ---\nintro_contact_permission:\n- [x] on_file\n--- END NETWORK REFERRAL DATA ---';
 const MAKEHAVEN_ORG_ID = 'org_makehaven';
-const ROUTE_ADDRESS = 'newhaven+introduction@inbound.example.org';
+const ROUTE_ADDRESS = 'referrals+new-haven@inbound.example.org';
 // ---------------------------------------------------------------------------
 // Seed the emulator before running tests
 // ---------------------------------------------------------------------------
 (0, node_test_1.before)(async () => {
     const { status, body } = await post('seedLocalReferenceData', {});
     assert.equal(status, 200, `Seed failed: ${JSON.stringify(body)}`);
+    for (const type of content_1.ORG_REQUIRED_AGREEMENTS) {
+        await db.doc('org_agreement_acceptances/' + MAKEHAVEN_ORG_ID + '_' + ECO_ID + '_' + type).set({
+            org_id: MAKEHAVEN_ORG_ID, ecosystem_id: ECO_ID, agreement_type: type, version: content_1.AGREEMENT_VERSIONS[type]
+        });
+    }
     // Add organization_alias for makehaven.org so receiving-org fallback works
     await db.collection('organization_aliases').doc('alias_makehaven').set({
         id: 'alias_makehaven',
@@ -127,7 +134,7 @@ I'd like to introduce Alex Chen who is building Progressable, a project manageme
 Alex is looking for workspace and manufacturing support.
 
 Best,
-Jordan`,
+Jordan` + permission,
         });
         assert.equal(status, 200, JSON.stringify(body));
         assert.equal(body.ok, true);
@@ -173,7 +180,7 @@ Jordan`,
             to_emails: ['referrals@inbound.entrepreneurship.nexus'], // no route for this address
             cc_emails: ['maker@gmail.com'],
             subject: 'Introduction: Sam Rivera',
-            text_body: 'Introducing Sam Rivera who wants to use the fab lab.',
+            text_body: 'Introducing Sam Rivera who wants to use the fab lab.' + permission,
         });
         assert.equal(status, 200, JSON.stringify(body));
         assert.equal(body.ok, true);
@@ -351,7 +358,7 @@ Jordan`,
             to_emails: [ROUTE_ADDRESS],
             cc_emails: [SECONDARY_EMAIL],
             subject: 'Introduction: Alex Secondary',
-            text_body: 'Introducing Alex via their secondary email.',
+            text_body: 'Introducing Alex via their secondary email.' + permission,
         });
         assert.equal(status, 200, JSON.stringify(body));
         assert.equal(body.auto_approved, true);
@@ -409,11 +416,34 @@ Jordan`,
             to_emails: [ROUTE_ADDRESS],
             cc_emails: ['new.client.008@example.com'],
             subject: 'Introduction: New Client from Jordan personal',
-            text_body: 'Introducing a new client from my personal email.',
+            text_body: 'Introducing a new client from my personal email.' + permission,
         });
         assert.equal(status, 200, JSON.stringify(body));
         const referral = await getDoc('referrals', body.referral_id);
         assert.ok(referral, 'Referral should exist');
         assert.equal(referral.referring_person_id, senderPersonId, 'Should resolve referring_person_id from secondary email match');
+    });
+});
+(0, node_test_1.describe)('BCC safeguards', () => {
+    (0, node_test_1.it)('holds an email without permission even for a known sender', async () => {
+        const { body } = await post('processInboundEmail', { provider: 'manual', provider_message_id: 'missing-permission',
+            from_email: 'staff@makehaven.org', to_emails: [ROUTE_ADDRESS], cc_emails: ['test@example.org'],
+            subject: 'Introduction', text_body: 'An introduction' });
+        assert.equal(body.review_required, true);
+        assert.ok(!body.referral_id);
+    });
+    (0, node_test_1.it)('checks the sender and records only the test receipt', async () => {
+        const { mailbox } = await Promise.resolve().then(() => __importStar(require('./outreach')));
+        const route = (await db.collection('inbound_routes').where('route_address', '==', ROUTE_ADDRESS).get()).docs[0];
+        const id = 'a'.repeat(32);
+        const ref = db.doc('bcc_checks/test');
+        await ref.set({ id, route: route.id, sender: mailbox('staff@makehaven.org'), expires: Date.now() + 30000 });
+        const check = async (from_email) => post('processInboundEmail', { provider: 'manual', from_email,
+            to_emails: [ROUTE_ADDRESS], provider_message_id: 'check-1', subject: 'Nexus BCC test ' + id, text_body: 'Test' });
+        await check('other@makehaven.org');
+        assert.ok(!(await ref.get()).get('received'));
+        assert.equal((await check('staff@makehaven.org')).body.diagnostic, true);
+        assert.equal((await ref.get()).get('received'), true);
+        assert.ok((await db.collection('inbound_messages').where('provider_message_id', '==', 'check-1').get()).empty);
     });
 });

@@ -1,3 +1,4 @@
+import { AGREEMENT_VERSIONS, ORG_REQUIRED_AGREEMENTS } from './agreements/content';
 /**
  * Integration tests for the referralEmailAction one-click email flow.
  *
@@ -70,7 +71,7 @@ const queryFirst = async (collection: string, field: string, value: string) => {
 
 // Seed data IDs (matches seedLocalReferenceData)
 const ECO_ID = 'eco_new_haven';
-const ROUTE_ADDRESS = 'newhaven+introduction@inbound.example.org';
+const ROUTE_ADDRESS = 'referrals+new-haven@inbound.example.org';
 
 // ---------------------------------------------------------------------------
 // Seed emulator before tests
@@ -86,6 +87,11 @@ before(async () => {
     created_at: new Date().toISOString(),
   });
 
+  for (const type of ORG_REQUIRED_AGREEMENTS) {
+    await db.doc('org_agreement_acceptances/'+'org_makehaven'+'_'+'eco_new_haven'+'_'+type).set({
+      org_id:'org_makehaven', ecosystem_id:'eco_new_haven', agreement_type:type, version:AGREEMENT_VERSIONS[type]
+    });
+  }
   // Give MakeHaven an intake email so referral_new_intake notices (and tokens) are generated
   await db.collection('organizations').doc('org_makehaven').update({
     referral_intake_prefs: { intake_contact_email: 'intake@makehaven.org' },
@@ -105,7 +111,7 @@ async function createReferralAndGetTokens(uniqueId: string) {
     to_emails: [ROUTE_ADDRESS],
     cc_emails: [`testfounder${uniqueId}-${Date.now()}@example.com`],
     subject: 'Introduction: Test Founder',
-    text_body: `Hi team,\n\nIntroducing Test Founder who is building a startup.\n\nBest,\nJordan`,
+    text_body: `Hi team,\n\nIntroducing Test Founder who is building a startup.\n\nBest,\nJordan` + '\n--- NETWORK REFERRAL DATA ---\nintro_contact_permission:\n- [x] on_file\n--- END NETWORK REFERRAL DATA ---',
   });
   assert.equal(status, 200, `processInboundEmail failed: ${JSON.stringify(body)}`);
   assert.equal(body.auto_approved, true);

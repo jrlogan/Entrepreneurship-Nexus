@@ -8,7 +8,7 @@ export const mailbox = (email: string) => digest(email.trim().toLowerCase());
 export const singleAddress = (email: string) => /^[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+$/.test(email);
 
 export const optionalTypes = new Set([
-  'introduction_request', 'access_invite', 'consent_access_request', 'referral_follow_up',
+  'introduction_request', 'access_invite', 'agreement_reminder', 'consent_access_request', 'referral_follow_up',
   'referral_sender_reminder', 'referral_sender_follow_up', 'referral_decision_update',
 ]);
 

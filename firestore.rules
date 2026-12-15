@@ -87,12 +87,6 @@ service cloud.firestore {
       );
     }
 
-    function canCreateReferral() {
-      let org = currentOrgId();
-      return org != null && request.resource.data.referring_org_id == org &&
-        request.resource.data.subject_org_id == org;
-    }
-
     function canManageReferral(referral, decision) {
       let org = currentOrgId();
       let role = currentSystemRole();
@@ -258,12 +252,8 @@ service cloud.firestore {
         resource.data.referring_org_id == currentOrgId() ||
         resource.data.receiving_org_id == currentOrgId()
       );
-      allow create: if canCreateReferral() && inCallerEcosystem(request.resource.data.ecosystem_id) &&
-        request.resource.data.status == 'pending' &&
-        request.resource.data.referring_org_id != request.resource.data.receiving_org_id &&
-        !suspendedOrg(request.resource.data.receiving_org_id) &&
-        request.resource.data.subject_person_id == request.auth.uid &&
-        request.resource.data.get('intake_type', '') in ['self_introduction', 'access_request'];
+      // submitOwnRequest and submitReferralForm check both parties server-side.
+      allow create: if false;
       allow update: if canManageReferral(resource.data, request.resource.data.status != resource.data.status) && inCallerEcosystem(resource.data.ecosystem_id) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'referring_org_id', 'receiving_org_id', 'subject_person_id', 'subject_org_id', 'ecosystem_id', 'entrepreneur_agreed', 'founder_approved_at', 'intake_type'

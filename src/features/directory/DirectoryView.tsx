@@ -1,3 +1,4 @@
+import { PartnerTrust, eligible } from '../referrals/PartnerTrust';
 
 import React, { useState, useMemo } from 'react';
 import { Interaction, Organization } from '../../domain/types';
@@ -270,7 +271,7 @@ export const DirectoryView = ({ organizations, interactions, onSelect, onAdd, on
                                         <div className="flex flex-col flex-1 min-w-0">
                                             {/* Wrap to two lines rather than truncating mid-word;
                                                 break-words stops an unbroken long name overflowing. */}
-                                            <h3 className="font-bold text-gray-900 text-lg leading-snug group-hover:text-indigo-600 transition-colors line-clamp-2 break-words">{org.name}</h3>
+                                            <h3 className="font-bold text-gray-900 text-lg leading-snug group-hover:text-indigo-600 transition-colors line-clamp-2 break-words">{org.name}</h3><PartnerTrust org={org} />
                                             {/* Type and role are reference detail, not signal: keep
                                                 them quiet so the only colour on a card is the access
                                                 state a staff member is actually scanning for. */}

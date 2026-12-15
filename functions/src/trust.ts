@@ -1,3 +1,4 @@
+import { approvalRequired, validRoute, validId } from './partnerRouting';
 import { createHash } from 'node:crypto';
 import { mailbox, singleAddress } from './outreach';
 
@@ -11,19 +12,17 @@ export const blocked = (prefs: Row | undefined, org: string) => !!org && prefs?.
 // unapproved introduction there, even briefly.
 export async function routeReferral(db: DB, row: Row, contact?: Row) {
   const id = row.id;
+  if (!validId(row.receiving_org_id)) return 'unavailable';
   const receiver = db.collection('organizations').doc(row.receiving_org_id);
   const person = row.subject_person_id && db.collection('people').doc(row.subject_person_id);
   return db.runTransaction(async tx => {
+    if (!await validRoute(db,row.referring_org_id,receiver.id,row.ecosystem_id,tx)) return 'unavailable';
     const org = await tx.get(receiver);
-    if (!org.exists || org.get('status') === 'archived') return 'unavailable';
-    for (const party of [row.referring_org_id, receiver.id]) {
-      if (party && (await tx.get(db.collection('partner_controls').doc(party))).get('suspended')) return 'unavailable';
-    }
     const founder = person ? (await tx.get(person as FirebaseFirestore.DocumentReference)).data() : undefined;
     const email = String(founder?.email || contact?.email || '').trim().toLowerCase();
     const prefs = email ? (await tx.get(db.collection('outreach_preferences').doc(mailbox(email)))).data() : undefined;
     if (blocked(prefs, receiver.id) || blocked(prefs, row.referring_org_id)) return 'unavailable';
-    const hold = org.get('requires_founder_approval') === true || org.get('tax_status') === 'for_profit' || org.get('membership_tier') === 'referral_partner';
+    const hold = approvalRequired(org.data()!);
     if (hold && !singleAddress(email)) return 'unavailable';
     if (hold) {
       // Suppressed mail must not leave an unlimited stream in the portal.
@@ -57,9 +56,7 @@ export async function decide(db: DB, id: string, approve: boolean,
     if (approve) {
       const org = await tx.get(db.collection('organizations').doc(row.receiving_org_id));
       const prefs = (await tx.get(db.collection('outreach_preferences').doc(mailbox(d.email)))).data();
-      for (const party of [row.referring_org_id, org.id]) {
-        if (party && (await tx.get(db.collection('partner_controls').doc(party))).get('suspended')) return false;
-      }
+      if (!await validRoute(db,row.referring_org_id,org.id,row.ecosystem_id,tx)) return false;
       if (org.get('status') === 'archived' || !org.get('ecosystem_ids')?.includes(row.ecosystem_id) || org.get('name') !== d.recipient ||
           blocked(prefs, org.id) || blocked(prefs, row.referring_org_id)) return false;
       if (d.person_id) {
@@ -71,7 +68,7 @@ export async function decide(db: DB, id: string, approve: boolean,
         founder_approved_at: now, delivered_at: now, updated_at: now });
     }
     tx.set(ref, { status: approve ? 'approved' : 'declined', decided_at: now,
-      person_id: d.person_id, ecosystem_id: d.ecosystem_id, recipient: d.recipient,
+      referring_org_id: row.referring_org_id, person_id: d.person_id, ecosystem_id: d.ecosystem_id, recipient: d.recipient,
       notification: d.notification || null, expires: d.expires });
     return true;
   });

@@ -391,10 +391,14 @@ const signOrg = async (orgId) => {
             person_external_ref: { source: 'crm', id: 'view-1' }, participation_external_ref: { source: 'crm', id: 'view-1_prog' },
             ecosystem_id: ECO_ID, eso_org_id: ORG_A, participation_type: 'program', name: 'SECRET PROGRAM NAME', status: 'active', start_date: '2026-01-01',
         }, KEY_A);
-        await call('POST', 'partnerCreateReferral', {
+        const rejected = await call('POST', 'partnerCreateReferral', {
             ecosystem_id: ECO_ID, person_external_ref: { source: 'crm', id: 'view-1' }, receiving_org_id: ORG_B,
             notes: 'Intro for B', entrepreneur_agreed: true,
         }, KEY_A);
+        assert.equal(rejected.status, 409);
+        const directory = await call('GET', 'partnerListDestinations', undefined, KEY_A, { ecosystem_id: ECO_ID });
+        assert.equal(directory.status, 200);
+        assert.ok(!directory.body.destinations.some((d) => d.id === ORG_B));
     });
     (0, node_test_1.it)('an unsigned partner sees only its own records', async () => {
         const { status, body } = await viewAs(staffB.idToken, ORG_B);
@@ -403,11 +407,17 @@ const signOrg = async (orgId) => {
         // Its own records only (it may have some from earlier suites) — nothing of A's.
         assert.ok(body.interactions.every((i) => i.author_org_id === ORG_B), JSON.stringify(body.interactions));
         assert.ok(body.participations.every((p) => p.provider_org_id === ORG_B), JSON.stringify(body.participations));
-        // B is a party to the referral, so it still sees that — its own inbox.
-        assert.ok(body.referrals.some((r) => r.notes === 'Intro for B'));
+        assert.ok(!body.referrals.some((r) => r.notes === 'Intro for B'));
     });
     (0, node_test_1.it)('once signed, it sees the facts about someone it works with — never A\'s notes or program name', async () => {
         await signOrg(ORG_B);
+        await db.doc('organizations/' + ORG_B).update({ support_offerings: ['funding'], email: 'private@example.com' });
+        const directory = await call('GET', 'partnerListDestinations', undefined, KEY_A, { ecosystem_id: ECO_ID, service: 'funding' });
+        assert.ok(directory.body.destinations.some((d) => d.id === ORG_B));
+        assert.ok(!JSON.stringify(directory.body).includes('private@example.com'));
+        const sent = await call('POST', 'partnerCreateReferral', { ecosystem_id: ECO_ID, person_external_ref: { source: 'crm', id: 'view-1' },
+            receiving_org_id: ORG_B, notes: 'Intro for B', entrepreneur_agreed: true }, KEY_A);
+        assert.equal(sent.status, 201);
         const { status, body } = await viewAs(staffB.idToken, ORG_B);
         assert.equal(status, 200);
         const text = JSON.stringify(body);
@@ -521,6 +531,7 @@ const signOrg = async (orgId) => {
         const org = 'org_commercial';
         await db.collection('organizations').doc(org).set({ name: 'Agency <test>', tax_status: 'for_profit',
             ecosystem_ids: [ECO_ID], roles: ['eso'] });
+        await signOrg(org);
         const id = 'held-' + Date.now();
         await pushPerson(KEY_A, ORG_A, id, id + '@example.com');
         const submit = (ref) => call('POST', 'partnerCreateReferral', {
@@ -532,6 +543,9 @@ const signOrg = async (orgId) => {
         const referral = db.collection('referrals').doc(result.body.referral_id);
         assert.equal((await referral.get()).exists, false);
         assert.equal((await submit(id)).body.referral_id, referral.id);
+        const track = (referral_id, key = KEY_A) => call('GET', 'partnerListReferrals', undefined, key, { ecosystem_id: ECO_ID, direction: 'outgoing', referral_id });
+        assert.deepEqual((await track(referral.id)).body.referrals, [{ referral_id: referral.id, status: 'awaiting_founder', outcome: null }]);
+        assert.equal((await track(referral.id, KEY_B)).status, 404);
         const token = 'd'.repeat(64);
         const request = db.collection('introduction_requests').doc(referral.id);
         await request.update({ digest: (0, crypto_1.createHash)('sha256').update(token).digest('hex') });
@@ -548,6 +562,7 @@ const signOrg = async (orgId) => {
         await db.collection('introduction_requests').doc(query.id).update({ digest: (0, crypto_1.createHash)('sha256').update(token).digest('hex') });
         assert.equal((await answer('decline')).status, 200);
         assert.equal((await db.collection('referrals').doc(query.id).get()).exists, false);
+        assert.equal((await track(query.id)).body.referrals[0].status, 'declined');
     });
 });
 (0, node_test_1.describe)('Trust Center controls', () => {
@@ -559,6 +574,11 @@ const signOrg = async (orgId) => {
         const org = 'org_trust_receiver';
         await db.collection('organizations').doc(org).set({ name: 'Test partner', roles: ['eso'],
             membership_tier: 'referral_partner', ecosystem_ids: [ECO_ID] });
+        for (const type of (0, content_1.requiredAgreementsFor)('referral_partner')) {
+            await db.doc('org_agreement_acceptances/' + org + '_' + ECO_ID + '_' + type).set({
+                org_id: org, ecosystem_id: ECO_ID, agreement_type: type, version: content_1.AGREEMENT_VERSIONS[type]
+            });
+        }
         for (const account of [owner, other]) {
             await getAuth().updateUser(account.uid, { emailVerified: true });
             await db.collection('people').doc(account.uid).set({ system_role: 'entrepreneur', ecosystem_ids: [ECO_ID],
@@ -1049,5 +1069,26 @@ const pushVenture = (apiKey, orgId, civiOrgId, extra = {}) => call('POST', 'part
         const after = (person.organization_affiliations || []).filter((a) => a.organization_id === venture.body.nexus_id);
         assert.equal(after.length, 1);
         assert.equal(after[0].status, 'active', 'their own sign-in confirms it');
+    });
+});
+(0, node_test_1.describe)('Partner onboarding controls', () => {
+    (0, node_test_1.it)('scopes platform sending and requires fresh terms after tier changes', async () => {
+        const { canSendFor, eligiblePartner } = await Promise.resolve().then(() => __importStar(require('./partnerRouting')));
+        const { setPartnerTier, onboardingContacts } = await Promise.resolve().then(() => __importStar(require('./partnerSetup')));
+        const org = 'org_setup_test';
+        await db.doc('organizations/' + org).set({ roles: ['eso'], ecosystem_ids: [ECO_ID], membership_tier: 'member' });
+        await db.doc('people/operator_test').set({ system_role: 'platform_admin', organization_id: org });
+        assert.ok(await canSendFor(db, 'operator_test', org, ECO_ID));
+        assert.equal(await canSendFor(db, 'operator_test', ORG_B, ECO_ID), false);
+        await db.doc('people/admin_test').set({ email: 'test@example.com' });
+        await db.doc('person_memberships/admin_test').set({ person_id: 'admin_test', ecosystem_id: ECO_ID, organization_id: org, system_role: 'eso_admin', status: 'active' });
+        assert.deepEqual((await onboardingContacts(db, org, ECO_ID)).admins, ['test@example.com']);
+        assert.ok(await canSendFor(db, 'admin_test', org, ECO_ID));
+        await signOrg(org);
+        assert.ok(await eligiblePartner(db, org, ECO_ID));
+        assert.ok(await setPartnerTier(db, 'operator_test', org, ECO_ID, 'member', 'referral_partner'));
+        assert.equal(await setPartnerTier(db, 'operator_test', org, ECO_ID, 'member', 'referral_partner'), false);
+        assert.ok(await setPartnerTier(db, 'operator_test', org, ECO_ID, 'referral_partner', 'member'));
+        assert.equal(await eligiblePartner(db, org, ECO_ID), null);
     });
 });

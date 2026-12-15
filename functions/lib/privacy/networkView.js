@@ -113,7 +113,7 @@ const resolveViewer = async (db, uid, ecosystemId, requestedOrgId) => {
 exports.resolveViewer = resolveViewer;
 /** Load everything the policy needs for one network. */
 const loadNetworkData = async (db, ecosystemId) => {
-    const [peopleByIds, peopleByLegacy, orgs, interactions, participations, referrals, grants, profiles, sharers, withdrawn, signatures,] = await Promise.all([
+    const [peopleByIds, peopleByLegacy, orgs, interactions, participations, referrals, grants, profiles, sharers, withdrawn, signatures, suspended,] = await Promise.all([
         db.collection('people').where('ecosystem_ids', 'array-contains', ecosystemId).get(),
         db.collection('people').where('ecosystem_id', '==', ecosystemId).get(),
         db.collection('organizations').where('ecosystem_ids', 'array-contains', ecosystemId).get(),
@@ -125,11 +125,13 @@ const loadNetworkData = async (db, ecosystemId) => {
         db.collection('network_profiles').where('detail_sharing_ecosystems', 'array-contains', ecosystemId).get(),
         db.collection('network_profiles').where('withdrawn_ecosystems', 'array-contains', ecosystemId).get(),
         db.collection('org_agreement_acceptances').where('ecosystem_id', '==', ecosystemId).get(),
+        db.collection('partner_controls').where('suspended', '==', true).select().get(),
     ]);
+    const pausedIds = new Set(suspended.docs.map(d => d.id));
     const signaturesByOrg = new Map();
     signatures.docs.forEach((d) => {
         const orgId = d.get('org_id');
-        if (!orgId)
+        if (!orgId || pausedIds.has(orgId) || d.id !== orgId + '_' + ecosystemId + '_' + d.get('agreement_type'))
             return;
         signaturesByOrg.set(orgId, [...(signaturesByOrg.get(orgId) || []), d.data()]);
     });
