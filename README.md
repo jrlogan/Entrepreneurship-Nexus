@@ -104,6 +104,7 @@ npm --prefix functions test
 - [BCC Introduction Intake Plan](docs/bcc-introduction-intake-plan.md)
 - [The Partner Pilot](docs/PILOT.md)
 - [Privacy Model](docs/PRIVACY_MODEL.md)
+- [Partner setup, coaching, referrals and data portability](docs/partner-api/README.md)
 - [Partner Integration Brief](docs/partner-api/INTEGRATION_BRIEF.md)
 - [Partner API OpenAPI Spec](docs/partner-api/openapi.yaml)
 - [Partner API Playbook](docs/partner-api/PLAYBOOK.md)

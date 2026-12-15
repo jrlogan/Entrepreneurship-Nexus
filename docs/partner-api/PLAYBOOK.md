@@ -53,8 +53,9 @@ The network runs on the compact every partner signs (full detail in
   person without contact details), and never in the directory.
 - **The entrepreneur's choice** (per network): directory listing (on by default),
   and partners seeing the details of each other's records (off by default).
-- **Never shared**: your notes and your internal record IDs. The network does not
-  collect financial information.
+- Activity notes and local record IDs stay private to your organization. Referral
+  notes go to the recipient and may be reviewed by the founder. For released coaching
+  summaries and the separate bearer credential, see the [partner handbook](README.md).
 
 People you push are yours to work with immediately. Collect consent where they sign
 up: add the consent block to your signup form and pass the answers as `consent` on

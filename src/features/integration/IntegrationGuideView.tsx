@@ -1,3 +1,4 @@
+import { membershipTierOf } from '../../domain/agreements/types';
 import React, { useEffect, useMemo, useState } from 'react';
 import type { Organization, Ecosystem, SystemRole } from '../../domain/types';
 import { useRepos, useViewer } from '../../data/AppDataContext';
@@ -7,7 +8,7 @@ import { Card } from '../../shared/ui/Components';
 import { buildEmbedSnippet, buildIntegrationBrief, SANDBOX, type IntegrationBriefInput } from './integrationBrief';
 
 /**
- * Connect Your System — the page a partner lands on after signing.
+ * Connect Your System — optional developer handoff.
  *
  * Shows where the partner stands (signed, key created, first people sent),
  * its identifiers, the consent block to paste into its signup form, and the
@@ -41,18 +42,20 @@ export const IntegrationGuideView = ({ organization, ecosystem, viewerRole, orgS
   const [peopleSent, setPeopleSent] = useState<number | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [showBrief, setShowBrief] = useState(false);
+  const partner = membershipTierOf(organization) === 'referral_partner';
   const isAdmin = viewerRole === 'eso_admin' || viewerRole === 'platform_admin';
   const environment = getNexusEnvironment();
   const environmentLabel = environment === 'local' ? 'the local emulator' : ENVIRONMENTS[environment].label;
 
   const input: IntegrationBriefInput | null = useMemo(() => organization ? {
+    referralOnly: partner,
     orgId: organization.id,
     orgName: organization.name,
     ecosystemId: ecosystem.id,
     ecosystemName: ecosystem.name,
     functionsBaseUrl: getFunctionsBaseUrl(),
     appBaseUrl: window.location.origin,
-  } : null, [organization, ecosystem]);
+  } : null, [organization, ecosystem, partner]);
 
   const brief = useMemo(() => (input ? buildIntegrationBrief(input) : ''), [input]);
   const snippet = useMemo(() => (input ? buildEmbedSnippet(input) : ''), [input]);
@@ -60,19 +63,21 @@ export const IntegrationGuideView = ({ organization, ecosystem, viewerRole, orgS
   useEffect(() => {
     if (!organization) return;
     let cancelled = false;
+    setKeyCount(null);
+    setPeopleSent(null);
     if (isAdmin) {
       repos.organizations.getApiKeys(organization.id)
         .then((keys) => { if (!cancelled) setKeyCount(keys.filter((k) => k.status === 'active').length); })
         .catch(() => { if (!cancelled) setKeyCount(null); });
     }
     // People this organization has pushed carry a reference it owns.
-    repos.people.getAll(viewer)
+    if (!partner) repos.people.getAll(viewer)
       .then((people) => {
         if (!cancelled) setPeopleSent(people.filter((p) => (p.external_refs || []).some((r) => r.owner_org_id === organization.id)).length);
       })
       .catch(() => { if (!cancelled) setPeopleSent(null); });
     return () => { cancelled = true; };
-  }, [repos, viewer, organization, isAdmin]);
+  }, [repos, viewer, organization, isAdmin, partner]);
 
   if (!organization || !input) {
     return (
@@ -98,26 +103,30 @@ export const IntegrationGuideView = ({ organization, ecosystem, viewerRole, orgS
     {
       label: 'Sign the network agreements',
       done: orgSignature === 'unknown' ? null : orgSignature === 'signed',
-      detail: orgSignature === 'signed' ? 'Signed for this network.' : 'Needed before you can get an API key or see partners\' records.',
+      detail: orgSignature === 'signed' ? 'Signed for this network.' : 'Required before using the partner API.',
       action: orgSignature === 'signed' ? undefined : { label: 'Review and sign', onClick: onOpenJoinNetwork },
     },
     {
-      label: 'Create an API key',
+      label: 'Create or reuse a partner key for referral or enrollment calls',
       done: isAdmin ? (keyCount === null ? null : keyCount > 0) : null,
       detail: isAdmin
         ? (keyCount ? `${keyCount} active key${keyCount === 1 ? '' : 's'}.` : 'Create one for the system you are connecting. It is shown once — store it as a secret.')
         : 'An admin of your organization creates API keys.',
       action: isAdmin && orgSignature === 'signed' ? { label: 'API Keys & Webhooks', onClick: onOpenApiConsole } : undefined,
     },
-    {
-      label: 'Send people from your system',
-      done: peopleSent === null ? null : peopleSent > 0,
-      detail: peopleSent ? `${peopleSent} ${peopleSent === 1 ? 'person' : 'people'} sent from your system so far.` : 'Nothing received from your system yet.',
-    },
-    {
-      label: 'Add the consent block to your signup form',
+    ...(partner ? [] : [{
+      label: 'If enrolling founders, verify consent and identity first',
       done: null,
-      detail: 'So entrepreneurs see the network terms where they already sign up.',
+      detail: 'Use the signup block below or hosted terms. Map stable IDs before sending individual records.',
+    }, {
+      label: 'Check records linked to your system',
+      done: peopleSent === null ? null : peopleSent > 0,
+      detail: peopleSent ? `${peopleSent} linked. Verify destination lookup and outgoing status in the sandbox.` : 'Optional for referral intake. Never bulk import your contacts.',
+    }]),
+    {
+      label: 'Test an incoming introduction',
+      done: null,
+      detail: 'Use fictional sandbox records. Check the acceptance step and report an outcome back to the sender.',
     },
   ];
 
@@ -127,10 +136,10 @@ export const IntegrationGuideView = ({ organization, ecosystem, viewerRole, orgS
         <p className="text-sm font-semibold uppercase tracking-wider text-[#8b1919]">{ecosystem.name}</p>
         <h1 className="mt-1 text-3xl font-bold text-gray-900">Connect {organization.name}</h1>
         <p className="mt-2 text-gray-700">
-          Your staff keep working in your own system. When they enroll someone, record a meeting, or refer someone,
-          your system tells the network — and referrals to you come back the same way. This page has everything your
-          developer, or their AI coding assistant, needs.
+          {partner ? 'Referral partner · Connect your inbox to receive and answer approved introductions. No directory, enrollment, sending or coaching access.' :
+            'Network member · A developer can add referral tools to your CRM. For one-way copies of approved session summaries, use a separate key from Coaching → CRM & export and run a connector on your server. Skip the partner key and enrollment steps for summary copies alone.'}
         </p>
+        <button className="mt-2 underline" onClick={onOpenJoinNetwork}>Back to Setup &amp; guides</button>
       </div>
 
       <Card title="Where you are">
@@ -156,12 +165,10 @@ export const IntegrationGuideView = ({ organization, ecosystem, viewerRole, orgS
         </ol>
       </Card>
 
+      {!partner && <a className="block font-semibold underline" href="https://github.com/jrlogan/Entrepreneurship-Nexus/blob/main/connectors/coaching/README.md" target="_blank" rel="noreferrer">Coaching connector setup and CiviCRM preview</a>}
       <Card title="Hand this to your developer or AI coding assistant">
         <p className="text-sm text-gray-700">
-          The integration brief is the complete contract, with your identifiers filled in: the rules your integration must
-          follow, each API call with examples, error handling, and a checklist for being done. Give it to your developer, or
-          paste it into an AI coding assistant (Claude Code, Cursor, Copilot, ChatGPT) together with a sentence about your
-          system — for example, <em>"Our members are in CiviCRM; programs are CiviCRM memberships."</em>
+          Download the brief for your tier with your identifiers filled in. Have a developer implement and test the connection before using real records.
         </p>
         <p className="mt-2 text-sm text-gray-700">It contains no API key. Keep the key in a secret store; the brief tells the code to read it from <code>NEXUS_API_KEY</code>.</p>
         <div className="mt-4 flex flex-wrap gap-2">
@@ -190,7 +197,7 @@ export const IntegrationGuideView = ({ organization, ecosystem, viewerRole, orgS
             ['API base URL', input.functionsBaseUrl],
             ['Organization ID (eso_org_id)', input.orgId],
             ['Network ID (ecosystem_id)', input.ecosystemId],
-            ['Consent terms', `${input.functionsBaseUrl}/getConsentTerms`],
+            ...(partner ? [] : [['Consent terms', `${input.functionsBaseUrl}/getConsentTerms`]]),
           ].map(([label, value]) => (
             <React.Fragment key={label}>
               <dt className="font-medium text-gray-600">{label}</dt>
@@ -230,7 +237,7 @@ export const IntegrationGuideView = ({ organization, ecosystem, viewerRole, orgS
         </Card>
       )}
 
-      <Card title="The consent block for your signup form">
+      {!partner && <Card title="The consent block for your signup form">
         <p className="text-sm text-gray-700">
           Paste this inside the form where entrepreneurs sign up for your programs. It adds one checkbox with a short
           summary in the network's own words and a link to the full terms — not an extra page — plus the two choices
@@ -248,7 +255,7 @@ export const IntegrationGuideView = ({ organization, ecosystem, viewerRole, orgS
             Preview what entrepreneurs see
           </a>
         </div>
-      </Card>
+      </Card>}
     </div>
   );
 };

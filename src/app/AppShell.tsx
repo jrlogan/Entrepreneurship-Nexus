@@ -75,7 +75,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const main = React.useRef<HTMLElement>(null);
   React.useLayoutEffect(() => {
-    if (view === 'integration' && main.current) main.current.scrollTop = 0;
+    if ((view === 'integration' || view === 'join_network') && main.current) main.current.scrollTop = 0;
   }, [view]);
   const [isEcoDropdownOpen, setIsEcoDropdownOpen] = useState(false);
   const [isActingOrgDropdownOpen, setIsActingOrgDropdownOpen] = useState(false);
@@ -347,6 +347,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                    iconColor={theme.itemIcon}
                    hoverClass={theme.itemHover}
                  />
+                 )}
+                 {['eso_admin','eso_staff','eso_coach','platform_admin'].includes(currentRole) && (
+                   <SidebarItem active={view === 'join_network'} onClick={()=>handleNav('join_network')}
+                     label="Setup & guides" icon={<IconBook className={iconClass} />} textColor={theme.itemText}
+                     iconColor={theme.itemIcon} hoverClass={theme.itemHover} />
                  )}
                  {canAccessIntegrationGuide && (
                  <SidebarItem

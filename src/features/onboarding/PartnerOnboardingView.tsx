@@ -1,3 +1,4 @@
+import { PartnerSetup, type Destination } from './PartnerSetup';
 import React, { useCallback, useEffect, useState } from 'react';
 import type { Ecosystem, Organization, Person, SystemRole } from '../../domain/types';
 import {
@@ -20,7 +21,7 @@ const orgAgreementsRepo = new FirebaseOrgAgreementsRepo();
  *
  * The organization signs three agreements for this network — the membership
  * terms, the compact it will present to entrepreneurs, and the data-usage
- * rules its staff follow — then goes to the integration guide. Until all
+ * rules its staff follow — then chooses a workflow. Until all
  * three are signed the organization gets no API key and sees only its own
  * records (enforced server-side: generatePartnerApiKey, getNetworkView).
  */
@@ -37,11 +38,12 @@ interface Props {
   ecosystem: Ecosystem;
   person: Person;
   role: SystemRole;
+  onOpenWorkspace?: (view: Destination) => void;
   onSigned: () => void;
   onOpenIntegrationGuide: () => void;
 }
 
-export const PartnerOnboardingView = ({ organization, ecosystem, person, role, onSigned, onOpenIntegrationGuide }: Props) => {
+export const PartnerOnboardingView = ({ organization, ecosystem, person, role, onOpenWorkspace, onSigned, onOpenIntegrationGuide }: Props) => {
   const { session } = useAuthContext();
   const isDemo = CONFIG.IS_DEMO_MODE || !isFirebaseEnabled();
   const canSign = role === 'eso_admin' || role === 'platform_admin';
@@ -67,7 +69,7 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
         next[type] = classifySignature(all.find((s) => s.agreement_type === type), AGREEMENT_VERSIONS[type]) === 'signed';
       }
       setSigned(next);
-      if (required.every((t) => next[t])) setStep(4);
+      setStep(previous => required.every(t => next[t]) ? 4 : previous === 4 ? 0 : previous);
     } catch {
       setError('Could not load your organization\'s signatures.');
     } finally {
@@ -87,6 +89,7 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
     );
   }
 
+  const partner = membershipTierOf(organization) === 'referral_partner';
   const currentType = step >= 1 && step <= required.length ? required[step - 1] : null;
 
   const signCurrent = async () => {
@@ -132,9 +135,11 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
         {isDemo && <p className="mt-2 text-sm text-amber-700">Demo — signatures here are not recorded.</p>}
       </div>
 
-      <PilotChecklist referralOnly={membershipTierOf(organization)==='referral_partner'}
-        key={`${person.id}:${organization.id}:${ecosystem.id}:${membershipTierOf(organization)}`}
-        storageKey={`pilot:${person.id}:${organization.id}:${ecosystem.id}:${membershipTierOf(organization)}`} signed={required.every(type=>signed[type])}/>
+      <p className="rounded-lg bg-indigo-50 p-4 text-sm text-indigo-950">
+        {partner ? <><strong>Referral partner</strong> · Receive and answer approved introductions only. No founder directory, outgoing referrals or coaching workspace.</>
+          : <><strong>Network member</strong> · Send and receive referrals, see consenting founders in the directory and coach with the appropriate staff role.</>}
+        {' '}Access depends on current agreements, your role and any administrator pauses.
+      </p>
       <ol className="grid grid-cols-1 gap-2 sm:grid-cols-4">
         {['Welcome', ...required.map((t) => getContent(t).badge)].map((label, index) => {
           const type = index === 0 ? null : required[index - 1];
@@ -163,20 +168,14 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
         <div className="space-y-4 rounded-lg bg-white p-6 shadow-sm">
           <h2 className="text-xl font-semibold">What joining involves</h2>
           <p className="text-gray-700">
-            The network is a shared agreement, not another system to log into. Your organization keeps its own software and records,
-            and connects them so partners can make referrals, see who else is helping an entrepreneur, and report together.
+            An authorized admin signs {required.length} agreements for this network. Allow about ten minutes. If terms change, your admin will need to sign again.
+            Then use Nexus directly, connect your CRM with a developer, or use both. You keep your records and can change workflows later.
           </p>
-          <ul className="list-disc space-y-1 pl-5 text-gray-700">
-            <li><strong>Sign {required.length} agreements</strong> for this network (about 10 minutes of reading). They are pilot versions the consortium can still revise; if they change, you will be asked to re-sign.</li>
-            <li><strong>Keep your existing API key</strong> or request one after signing.</li>
-            <li><strong>Connect your system</strong> using the integration guide. It is written so your developer, or an AI coding assistant, can follow it directly.</li>
-          </ul>
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
             <div className="font-semibold text-gray-900">The privacy model you are signing up to</div>
             <div className="mt-2">{membershipTierOf(organization) === 'referral_partner' ? 'You receive individual referrals without access to the directory.' : 'Members working with the same entrepreneur can see their name and the fact of partner activity.'}</div>
             <div className="mt-2"><strong>Contact only for the requested help.</strong> A referral releases the named person’s email after acceptance. Never add anyone to a mailing list, pitch unrelated services or pass their contact details along. Stop when asked.</div>
-            <div className="mt-1"><strong>Only with the entrepreneur's consent</strong>: directory listing, and the details of another organization's records.</div>
-            <div className="mt-1"><strong>Never shared</strong>: your notes, financials, and your internal record IDs.</div>
+            <div className="mt-1">Write referral notes for the founder and recipient. Leave private case details out.</div>
           </div>
           {!canSign && (
             <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -184,7 +183,7 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
             </p>
           )}
           <button type="button" onClick={() => setStep(required.findIndex(type=>!signed[type])+1 || 4)} className="rounded-lg bg-[#8b1919] px-5 py-2.5 font-semibold text-white hover:bg-[#710a0a]">
-            Read the agreements
+            {required.every(t => signed[t]) ? 'Return to setup' : 'Read the agreements'}
           </button>
         </div>
       ) : currentType ? (() => {
@@ -234,35 +233,12 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
         <div className="space-y-4 rounded-lg bg-white p-6 shadow-sm">
           <h2 className="text-xl font-semibold">{organization.name} has joined {ecosystem.name}</h2>
           <p className="text-gray-700">
-            All agreements are current for this network. Keep your existing key. Access resumes automatically once
-            all your networks are current and any administrator pauses have been lifted.
-            {membershipTierOf(organization)==='referral_partner'
-              ? ' You can receive and respond to approved referrals.'
-              : ' If this is your first connection, follow the integration guide to set up your system.'}
+            All agreements are current for this network.
           </p>
-          <button type="button" onClick={onOpenIntegrationGuide} className="rounded-lg bg-[#8b1919] px-5 py-2.5 font-semibold text-white hover:bg-[#710a0a]">
-            Open the integration guide
-          </button>
+          <PartnerSetup scope={JSON.stringify(['setup',person.id,organization.id,ecosystem.id,membershipTierOf(organization)])}
+            admin={canSign} partner={partner} openGuide={onOpenIntegrationGuide} navigate={isDemo ? undefined : onOpenWorkspace}/>
         </div>
       )}
     </div>
   );
 };
-
-function PilotChecklist({storageKey,signed,referralOnly}:{storageKey:string;signed:boolean;referralOnly:boolean}) {
-  const [done,setDone] = React.useState<number[]>(()=>{
-    try { return JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch { return []; }
-  });
-  const steps = ['Sign current agreements','Review your organization profile','Invite staff',...(referralOnly ? [] : ['Add three founders with consent','Send two referrals with permission']),'Receive a referral','Record an outcome','Ask a founder to review the Trust Center','Submit pilot feedback'];
-  return <details className="rounded-lg border bg-white p-4">
-    <summary className="cursor-pointer font-semibold">First 30 days · {done.length+Number(signed)} of {steps.length} complete</summary>
-    <p className="my-2 text-sm">Optional pilot goals. Checkmarks are saved on this browser. Agreement status comes from Nexus.</p>
-    {steps.map((step,i)=><label key={step} className="block py-1">
-      <input type="checkbox" disabled={!i} checked={i?done.includes(i):signed} onChange={e=>{
-        const next=e.target.checked?[...done,i]:done.filter(n=>n!==i);
-        setDone(next);
-        try { localStorage.setItem(storageKey,JSON.stringify(next)); } catch { /* private browser */ }
-      }}/> {step}
-    </label>)}
-  </details>;
-}

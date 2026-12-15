@@ -289,6 +289,20 @@
       }
     },
     {
+      "name": "7b \u00b7 Find destinations",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Nexus-API-Key",
+            "value": "{{api_key}}"
+          }
+        ],
+        "url": "{{base_url}}/partnerListDestinations?ecosystem_id={{ecosystem_id}}",
+        "description": "Members only. Check service and approval requirements before choosing receiving_org_id."
+      }
+    },
+    {
       "name": "8 \u00b7 Send a referral",
       "request": {
         "method": "POST",
@@ -311,6 +325,20 @@
       }
     },
     {
+      "name": "8b \u00b7 Track one introduction",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Nexus-API-Key",
+            "value": "{{api_key}}"
+          }
+        ],
+        "url": "{{base_url}}/partnerListReferrals?ecosystem_id={{ecosystem_id}}&direction=outgoing&referral_id={{referral_id}}",
+        "description": "Use the sending key. Awaiting founder approval means the recipient has not received the introduction."
+      }
+    },
+    {
       "name": "9 \u00b7 Incoming referrals (as the receiver)",
       "request": {
         "method": "GET",
@@ -325,7 +353,7 @@
           }
         ],
         "url": "{{base_url}}/partnerListReferrals?ecosystem_id={{ecosystem_id}}&direction=incoming&status=pending",
-        "description": "Run this with the RECEIVING org's key. Shows the entrepreneur's name/email and the intro notes; your_external_ref is null because you don't know them yet."
+        "description": "Run this with the RECEIVING org's key. Shows the name and introduction. Acceptance releases email; your_external_ref is null because you don't know them yet."
       }
     },
     {

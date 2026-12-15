@@ -12,6 +12,7 @@
  */
 
 export interface IntegrationBriefInput {
+  referralOnly?: boolean;
   orgId: string;
   orgName: string;
   ecosystemId: string;
@@ -50,19 +51,38 @@ export const buildEmbedSnippet = (input: IntegrationBriefInput) =>
 
 export const buildIntegrationBrief = (input: IntegrationBriefInput): string => {
   const B = input.functionsBaseUrl;
+  if (input.referralOnly) return `# Referral inbox for ${input.orgName} in ${input.ecosystemName}
+
+Referral partner · organization ${input.orgId}. Receive and answer approved introductions.
+No directory, enrollment, outgoing referrals or coaching. Never bulk import or market to founders.
+Confirm agreements are current and administrator pauses cleared. Keep NEXUS_API_KEY
+on your server and send it in X-Nexus-API-Key. Never log keys or referral content.
+First use fictional records and separate sandbox settings at ${SANDBOX.functionsBaseUrl}
+with a sandbox organization, network ID and key from the operator.
+
+1. Poll GET ${B}/partnerListReferrals?ecosystem_id=${input.ecosystemId}&direction=incoming
+   and reconcile the referrals array by referral_id. Pending grants no new email access.
+2. After human review POST ${B}/partnerUpdateReferral with JSON
+   {"referral_id":"ID","status":"accepted"} or status "rejected".
+   Poll again for contact after acceptance. Use only for the requested service.
+3. For accepted work send status "completed" with an outcome. Keep response_notes
+   suitable for the referring organization. Stop contact on request.
+4. Test duplicate polling, rejection, acceptance and completion. On 401 or 403
+   check configuration and agreements. On 409 refresh status before retrying.
+   Back off on 429. See docs/partner-api/openapi.yaml for the API reference.
+`;
   return `# Connecting ${input.orgName} to ${input.ecosystemName}
 
 You are integrating ${input.orgName}'s own system (its CRM, member database, program
 signup, or website) with a shared entrepreneurship network. Read this whole brief
-before writing code. It is the complete contract; follow it exactly.
+before writing code. Use the sections for the workflows you support.
 
 ## What the network is
 
 Independent support organizations keep their own systems and records. When they
 work with the same entrepreneur, the network lets them coordinate: make and answer
 referrals, see that a partner is also helping someone, and report together — without
-anyone handing over a database. ${input.orgName} has signed the network's agreements;
-this integration is how it keeps them.
+anyone handing over a database. Verify current agreements and resolve any administrative pauses before going live.
 
 ## Rules this integration must follow
 
@@ -109,8 +129,7 @@ so moving to production is a configuration change and nothing else. Prove the
 integration on the sandbox with the twelve checks in
 \`docs/partner-api/AI_AGENT_ACCEPTANCE_TEST.md\` (in the repository linked at the
 end), then switch the four values to production. Use \`example.com\` addresses in
-the sandbox: anyone added without consent attached is emailed the notice, and the
-sandbox may deliver it. Never send real people to the sandbox.
+the sandbox. Staging uses Postmark test mode. Never send real people to the sandbox.
 
 ## Your identifiers
 
@@ -278,7 +297,10 @@ the consent code.
 returns \`destinations\` with id, name, tier, requires_founder_approval and support_offerings.
 Add \`&service=funding\` for an exact service match. An empty service list means
 the services are unconfirmed. Verify the match with the partner.
-Keep coaching notes in your own system. Share only a founder-approved summary.
+Keep raw case notes out of referrals. For optional one-way coaching summaries,
+use GET ${B}/coachingWorkspace?organization_id=${input.orgId}&ecosystem_id=${input.ecosystemId}&after=0
+with a separate bearer key from Coaching → CRM & export. Follow connectors/coaching/README.md
+for matching, preview and checkpoints. This feed cannot write sessions back to Nexus.
 
 **Send a referral** when an entrepreneur you work with asks to be introduced:
 

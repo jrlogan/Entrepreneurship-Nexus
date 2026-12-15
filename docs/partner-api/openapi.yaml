@@ -7,7 +7,7 @@ info:
     Machine-to-machine API for Entrepreneurial Support Organizations (ESOs) to
     sync people, organizations, and participation records into the Nexus platform.
 
-    **Authentication** — Every request requires an `X-Nexus-API-Key` header.
+    **Authentication** — Partner calls default to an `X-Nexus-API-Key` header.
     Keys are issued per ESO via the Nexus admin console. User JWTs are not
     accepted on these endpoints.
 
@@ -30,8 +30,8 @@ info:
     - *The entrepreneur's choice* (per network): being listed in the network
       directory (on by default; name and venture, no contact details), and
       partners seeing the details of each other's records (off by default).
-    - *Never shared*: notes and each partner's own record IDs. The network does
-      not collect financial information.
+    - Activity notes and local IDs stay private to the agency. Referral introductions
+      are shared. The separate coaching feed carries only released summaries and metadata.
 
     **Consent** — Collect it where the entrepreneur signs up: embed the consent
     block (`/embed/nexus-consent.js`) or render `getConsentTerms` yourself, and
@@ -142,6 +142,10 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
   securitySchemes:
+    CoachingBearer:
+      type: http
+      scheme: bearer
+      description: Separate read-only coaching key for one member organization and network.
     ApiKeyAuth:
       type: apiKey
       in: header
@@ -680,6 +684,21 @@ components:
           type: object
           description: Event-specific payload (see event descriptions below).
 
+webhooks:
+  partnerEvent:
+    post:
+      operationId: receivePartnerEvent
+      summary: Receive a signed event at the URL registered by the partner
+      security: []
+      description: Verify the X-Nexus-Signature header using the raw body and webhook signing secret.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookDelivery' }
+      responses:
+        "200": { description: Event acknowledged }
+
 paths:
 
   /partnerUpsertPerson:
@@ -1155,6 +1174,77 @@ paths:
         "410":
           description: Link expired
 
+  /partnerListDestinations:
+    get:
+      operationId: partnerListDestinations
+      summary: List eligible destinations for a signed member, excluding itself
+      tags: [Referrals]
+      parameters:
+        - { name: ecosystem_id, in: query, required: true, schema: { type: string } }
+        - { name: service, in: query, description: Exact service match, schema: { type: string } }
+      responses:
+        "200":
+          description: Verify unconfirmed offerings before referring.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ecosystem_id: { type: string }
+                  destinations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        tier: { type: string, enum: [member, referral_partner] }
+                        requires_founder_approval: { type: boolean }
+                        support_offerings: { type: array, items: { type: string } }
+        "403": { description: Signed network membership required }
+
+  /coachingWorkspace:
+    get:
+      operationId: coachingWorkspace
+      summary: Read explicitly released coaching summaries for one agency and network
+      description: Use a separate coaching key. Persist next after successful processing and pass it as after. No private notes or write-back.
+      security: [{ CoachingBearer: [] }]
+      parameters:
+        - { name: organization_id, in: query, required: true, schema: { type: string } }
+        - { name: ecosystem_id, in: query, required: true, schema: { type: string } }
+        - { name: after, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: Released sessions in sequence order
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  schema: { type: string, const: nexus.coaching.v1 }
+                  organization_id: { type: string }
+                  ecosystem_id: { type: string }
+                  next: { type: integer }
+                  has_more: { type: boolean }
+                  sessions:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      properties:
+                        sequence: { type: integer }
+                        session_id: { type: string }
+                        case_id: { type: string }
+                        person_id: { type: [string, "null"] }
+                        date: { type: string, format: date }
+                        minutes: { type: integer }
+                        summary: { type: string }
+                        released_at: { type: string, format: date-time }
+        "400": { description: Invalid scope or cursor }
+        "401": { description: Missing bearer key }
+        "403": { description: Invalid key or inactive access }
+        "429": { description: Slow down and retry later }
+
   /partnerCreateReferral:
     post:
       operationId: partnerCreateReferral
@@ -1162,7 +1252,8 @@ paths:
       description: |
         Only for an entrepreneur who asked for or agreed to the introduction
         (`entrepreneur_agreed: true` is required). The notes are the introduction;
-        only your organization and the receiving partner see them.
+        the founder may review them before delivery. No recipient notification
+        while awaiting_founder. Reuse referral_external_ref on retries.
       tags: [Referrals]
       requestBody:
         required: true
@@ -1181,8 +1272,12 @@ paths:
                 referral_external_ref:
                   $ref: '#/components/schemas/ExternalRef'
       responses:
+        "200":
+          description: Existing referral or request with referral_id, current status and action existing
+        "409":
+          description: Introduction unavailable
         "201":
-          description: Referral created
+          description: Referral created or awaiting founder approval
           content:
             application/json:
               schema:
@@ -1190,8 +1285,8 @@ paths:
                 properties:
                   ok: { type: boolean }
                   referral_id: { type: string }
-                  status: { type: string, enum: [pending] }
-                  action: { type: string, enum: [created, existing] }
+                  status: { type: string, enum: [pending, awaiting_founder] }
+                  action: { type: string, const: created }
         "400":
           $ref: '#/components/responses/BadRequest'
         "403":
@@ -1231,16 +1326,22 @@ paths:
     get:
       operationId: partnerListReferrals
       summary: Referrals your organization is a party to
-      description: For partners that poll instead of receiving webhooks. Includes the entrepreneur's name, email and your own record ID for them.
+      description: |
+        Pending grants no new contact access. Incoming acceptance releases email.
+        For one outgoing request supply referral_id. The referrals array then contains
+        only referral_id, status and outcome, including before approval or after expiry.
       tags: [Referrals]
       parameters:
         - { name: ecosystem_id, in: query, required: true, schema: { type: string } }
-        - { name: direction, in: query, required: true, schema: { type: string, enum: [incoming, outgoing] } }
+        - { name: direction, in: query, schema: { type: string, default: incoming, enum: [incoming, outgoing] } }
+        - { name: referral_id, in: query, description: Sender only with direction=outgoing, schema: { type: string } }
         - { name: status, in: query, required: false, schema: { type: string, enum: [pending, accepted, rejected, completed] } }
         - { name: updated_since, in: query, required: false, schema: { type: string, format: date-time } }
       responses:
         "200":
-          description: Referrals, newest first (max 500)
+          description: Referrals, newest first (max 500) or one outgoing status
+        "400": { description: Invalid direction or referral ID }
+        "404": { description: Unknown or out-of-scope outgoing referral }
 
   /partnerLogActivity:
     post:

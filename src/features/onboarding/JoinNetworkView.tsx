@@ -1,3 +1,4 @@
+import { membershipTierOf } from '../../domain/agreements/types';
 import React from 'react';
 import { PartnerOnboardingView } from './PartnerOnboardingView';
 import type { Organization } from '../../domain/types';
@@ -38,8 +39,8 @@ export function JoinNetworkView({ organizations, actingId, requestedId, loading,
       </select>
       <span className="mt-1 block font-normal text-gray-600">Sign only if you are authorized to represent this organization.</span>
     </label>}
-    {partner ? <PartnerOnboardingView key={JSON.stringify([person.id, ecosystem.id, partner.id])}
-      {...props} organization={partner} onOpenIntegrationGuide={() => onOpenIntegrationGuide(partner.id)} />
+    {partner ? <PartnerOnboardingView key={JSON.stringify([person.id, ecosystem.id, partner.id, membershipTierOf(partner), role])}
+      {...props} onOpenWorkspace={admin ? undefined : props.onOpenWorkspace} organization={partner} onOpenIntegrationGuide={() => onOpenIntegrationGuide(partner.id)} />
       : <div role="status" className="rounded-lg border bg-white p-5">
           {admin && partners.length ? 'Select an organization above to review its agreements.'
             : <>No eligible partner was found for your account in {ecosystem.name}. Check the selected network or ask an administrator to review your organization link.

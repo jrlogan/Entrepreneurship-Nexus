@@ -112,8 +112,10 @@ the browser, no account needed.
 | `POST /partnerCreateConsentLink` | A one-time link to the hosted consent page |
 | `POST /partnerUpsertOrganization` | Add/update a venture/business |
 | `POST /partnerUpsertParticipation` | Record typed, dated involvement (program, membership…) |
+| `GET /partnerListDestinations` | Member lookup by ecosystem_id and optional exact service |
+| `GET /coachingWorkspace` | Released summaries only, with a separate [coaching key](../../connectors/coaching/README.md) |
 | `POST /partnerCreateReferral` | Refer someone you work with to another partner |
-| `GET /partnerListReferrals` | Referrals to or from your organization |
+| `GET /partnerListReferrals` | Use direction=outgoing and referral_id to track approval, or direction=incoming for intake |
 | `POST /partnerUpdateReferral` | Accept, decline or complete a referral sent to you |
 | `POST /partnerLogActivity` | Record that you met with someone (the fact is shared; notes are not) |
 | `POST /partnerRegisterWebhook` | Get HMAC-signed real-time events (try a https://webhook.site URL) |
@@ -156,7 +158,6 @@ If you lose it, provision a new organization rather than asking for the old key
 ## Ground rules
 
 - Sandbox only: fake people, fake ventures. No real client data. Use
-  `example.com` addresses: anyone added without consent attached is emailed the
-  consent notice, and the sandbox may actually send it.
+  `example.com` addresses. Staging uses Postmark test mode.
 - Data is purged without notice; nothing here is durable.
 - Keys are org-scoped and revocable; don't share yours outside your org.

@@ -883,6 +883,7 @@ const App = () => {
                  actingId={currentOrgId}
                  requestedId={selectedOrgId}
                  loading={loadingOrganizations}
+                 onOpenWorkspace={handleNavigate}
                  onChoose={orgId => applyRoute({ view: 'join_network', orgId, ecosystemId: currentEcosystemId })}
                  onRetry={() => { repos.networkView.invalidate(); refreshData(); }}
                  ecosystem={currentEcosystem}
