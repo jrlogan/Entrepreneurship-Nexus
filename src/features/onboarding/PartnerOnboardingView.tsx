@@ -235,7 +235,8 @@ export const PartnerOnboardingView = ({ organization, ecosystem, person, role, o
           <p className="text-gray-700">
             All agreements are current for this network.
           </p>
-          <PartnerSetup scope={JSON.stringify(['setup',person.id,organization.id,ecosystem.id,membershipTierOf(organization)])}
+          <PartnerSetup startInNexus={ecosystem.id === 'eco_new_haven'}
+            scope={JSON.stringify(['setup',person.id,organization.id,ecosystem.id,membershipTierOf(organization)])}
             admin={canSign} partner={partner} openGuide={onOpenIntegrationGuide} navigate={isDemo ? undefined : onOpenWorkspace}/>
         </div>
       )}

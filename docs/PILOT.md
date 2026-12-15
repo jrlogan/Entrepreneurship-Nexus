@@ -4,9 +4,8 @@ See [Production pilot operations](PILOT-OPERATIONS.md) for emergency controls, m
 
 See [Partner outreach](OUTREACH.md) for permissions, sending limits and how to respond to complaints.
 
-How a handful of partner organizations join the network, connect their own
-systems, and start working together — and what was set aside to keep the MVP
-small enough to review.
+Start with **Use Nexus**. Staff can handle introductions in a browser. A CRM
+connection is optional. See the [partner handbook](partner-api/README.md).
 
 ## Running the pilot
 
@@ -14,40 +13,30 @@ small enough to review.
 
 1. Create the network (ecosystem) and your operator account — see
    [first-admin-bootstrap.md](first-admin-bootstrap.md).
-2. In **Partners**, invite each partner: organization name, website, and the
-   contact who will be its admin. This creates the organization and emails the
-   contact an invitation (the link is also shown to copy).
-3. Watch **Partners** for who has signed. A partner that has not signed sees
-   only its own records and cannot get an API key.
+2. Check existing organizations and invitations first. Ask an existing admin
+   to sign in. For an existing organization without an admin, invite its
+   authorized representative through **User Management**. Use **Partners**
+   for a new organization. Confirm its network and tier before sending.
+3. Watch **Partners** for signatures. For a first introduction, wait until
+   both organizations are current and a founder has requested the connection.
 
 **Each partner's admin**
 
-1. Accept the invitation and sign in.
-2. **Joining** walks through the three agreements for the network: the
-   Network Membership terms, the Network Compact (what its entrepreneurs are
-   told), and the Data Access & Responsibility Agreement. Signing takes about
-   ten minutes of reading.
-3. **Connect Your System** shows where they stand, their identifiers, the
-   consent block for their signup form, and the **integration brief** — the
-   complete contract with their identifiers filled in, written so a developer
-   or an AI coding assistant can follow it directly.
-4. **API Keys & Webhooks**: create the key for their system.
+1. Sign in with the invited work account and check the organization and network.
+2. Open **Setup & guides**. Members sign three agreements. Referral partners
+   sign the referral terms and the data usage agreement.
+3. New Haven starts with **Use Nexus** unless this browser already has a
+   saved choice. Check your services and intake contact. Assign one staff
+   member to check **Referrals** and record outcomes.
+4. Members can send an introduction with permission. Referral partners receive
+   it only after founder approval. An empty inbox is normal before then.
+   Use fictional records in the sandbox for practice.
 
-**Each partner's developer (or AI assistant)** follows the brief:
+**Optional CRM integration**
 
-1. Send people when the partner starts working with them
-   (`partnerUpsertPerson`), with the entrepreneur's consent answers when given.
-2. Send program participation (`partnerUpsertParticipation`).
-3. Put the consent block in the signup form.
-4. Send, receive and answer referrals (`partnerCreateReferral`,
-   `partnerListReferrals` or webhooks, `partnerUpdateReferral`).
-5. Optionally, record activity (`partnerLogActivity`).
-
-A worked example of a partner integration, with the lessons from the first
-pilot partner, is [partner-api/EXAMPLE_MAKEHAVEN.md](partner-api/EXAMPLE_MAKEHAVEN.md).
-
-Staff at partners that have not integrated yet can still use the app directly
-(log activity, make and answer referrals) or refer by email (BCC intake).
+Open **Connect Your System** for a tier-specific brief. Refer developers to
+the [integration guide](partner-api/README.md#connecting-your-crm) and the
+[MakeHaven example](partner-api/EXAMPLE_MAKEHAVEN.md).
 
 ## Testing without emailing real people
 

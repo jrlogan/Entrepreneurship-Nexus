@@ -130,8 +130,8 @@ export const PartnersView = ({
           organization_id: orgId,
           ecosystem_id: ecosystem.id,
           note: form.tier === 'referral_partner'
-            ? `${form.contactName.trim() ? `${form.contactName.trim()}, you` : 'You'} are invited to receive referrals from ${ecosystem.name} as a referral partner. After signing in you will review and sign the referral partner terms, then see how referrals reach you.`
-            : `${form.contactName.trim() ? `${form.contactName.trim()}, you` : 'You'} are invited to connect ${form.name.trim()} to ${ecosystem.name}. After signing in you will review and sign the network agreements, then get the integration guide for your system.`,
+            ? `${form.contactName.trim() ? `${form.contactName.trim()}, you` : 'You'} are invited to receive referrals from ${ecosystem.name} as a referral partner. Sign in and review both agreements in Setup & guides. Once signed, choose Use Nexus to answer approved introductions in Referrals. No CRM connection is required.`
+            : `${form.contactName.trim() ? `${form.contactName.trim()}, you` : 'You'} are invited to join ${ecosystem.name} on behalf of ${form.name.trim()}. Sign in and review the agreements in Setup & guides. Once signed, choose Use Nexus to send and receive referrals. You can connect a CRM later.`,
         });
         setInviteUrl(result.invite_url);
         if (result.email_status !== 'sent') setError('Email status — '+(result.email_status || 'unconfirmed')+'.');
