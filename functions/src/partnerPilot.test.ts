@@ -1,3 +1,5 @@
+import { canSendFor, eligiblePartner } from './partnerRouting';
+import { setPartnerTier, onboardingContacts } from './partnerSetup';
 import { routeReferral, recordAccess } from './trust';
 /**
  * Integration tests for the pilot additions to the Partner API: consent
@@ -1133,8 +1135,6 @@ describe('cross-partner safety: domain matches and founder links on people a par
 
 describe('Partner onboarding controls',()=>{
   it('scopes platform sending and requires fresh terms after tier changes',async()=>{
-    const {canSendFor,eligiblePartner}=await import('./partnerRouting');
-    const {setPartnerTier,onboardingContacts}=await import('./partnerSetup');
     const org='org_setup_test';
     await db.doc('organizations/'+org).set({roles:['eso'],ecosystem_ids:[ECO_ID],membership_tier:'member'});
     await db.doc('people/operator_test').set({system_role:'platform_admin',organization_id:org});

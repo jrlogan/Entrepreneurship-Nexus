@@ -33,6 +33,8 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+const partnerRouting_1 = require("./partnerRouting");
+const partnerSetup_1 = require("./partnerSetup");
 const trust_1 = require("./trust");
 /**
  * Integration tests for the pilot additions to the Partner API: consent
@@ -1073,22 +1075,20 @@ const pushVenture = (apiKey, orgId, civiOrgId, extra = {}) => call('POST', 'part
 });
 (0, node_test_1.describe)('Partner onboarding controls', () => {
     (0, node_test_1.it)('scopes platform sending and requires fresh terms after tier changes', async () => {
-        const { canSendFor, eligiblePartner } = await Promise.resolve().then(() => __importStar(require('./partnerRouting')));
-        const { setPartnerTier, onboardingContacts } = await Promise.resolve().then(() => __importStar(require('./partnerSetup')));
         const org = 'org_setup_test';
         await db.doc('organizations/' + org).set({ roles: ['eso'], ecosystem_ids: [ECO_ID], membership_tier: 'member' });
         await db.doc('people/operator_test').set({ system_role: 'platform_admin', organization_id: org });
-        assert.ok(await canSendFor(db, 'operator_test', org, ECO_ID));
-        assert.equal(await canSendFor(db, 'operator_test', ORG_B, ECO_ID), false);
+        assert.ok(await (0, partnerRouting_1.canSendFor)(db, 'operator_test', org, ECO_ID));
+        assert.equal(await (0, partnerRouting_1.canSendFor)(db, 'operator_test', ORG_B, ECO_ID), false);
         await db.doc('people/admin_test').set({ email: 'test@example.com' });
         await db.doc('person_memberships/admin_test').set({ person_id: 'admin_test', ecosystem_id: ECO_ID, organization_id: org, system_role: 'eso_admin', status: 'active' });
-        assert.deepEqual((await onboardingContacts(db, org, ECO_ID)).admins, ['test@example.com']);
-        assert.ok(await canSendFor(db, 'admin_test', org, ECO_ID));
+        assert.deepEqual((await (0, partnerSetup_1.onboardingContacts)(db, org, ECO_ID)).admins, ['test@example.com']);
+        assert.ok(await (0, partnerRouting_1.canSendFor)(db, 'admin_test', org, ECO_ID));
         await signOrg(org);
-        assert.ok(await eligiblePartner(db, org, ECO_ID));
-        assert.ok(await setPartnerTier(db, 'operator_test', org, ECO_ID, 'member', 'referral_partner'));
-        assert.equal(await setPartnerTier(db, 'operator_test', org, ECO_ID, 'member', 'referral_partner'), false);
-        assert.ok(await setPartnerTier(db, 'operator_test', org, ECO_ID, 'referral_partner', 'member'));
-        assert.equal(await eligiblePartner(db, org, ECO_ID), null);
+        assert.ok(await (0, partnerRouting_1.eligiblePartner)(db, org, ECO_ID));
+        assert.ok(await (0, partnerSetup_1.setPartnerTier)(db, 'operator_test', org, ECO_ID, 'member', 'referral_partner'));
+        assert.equal(await (0, partnerSetup_1.setPartnerTier)(db, 'operator_test', org, ECO_ID, 'member', 'referral_partner'), false);
+        assert.ok(await (0, partnerSetup_1.setPartnerTier)(db, 'operator_test', org, ECO_ID, 'referral_partner', 'member'));
+        assert.equal(await (0, partnerRouting_1.eligiblePartner)(db, org, ECO_ID), null);
     });
 });

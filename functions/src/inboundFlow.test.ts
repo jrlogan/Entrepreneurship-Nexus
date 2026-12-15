@@ -1,3 +1,4 @@
+import { mailbox } from './outreach';
 import { AGREEMENT_VERSIONS, ORG_REQUIRED_AGREEMENTS } from './agreements/content';
 /**
  * Integration tests for the inbound email pipeline.
@@ -448,14 +449,13 @@ describe('secondary email matching — sender (referring person)', () => {
 
 describe('BCC safeguards', () => {
   it('holds an email without permission even for a known sender',async()=>{
-    const {body}=await post('processInboundEmail',{provider:'manual',provider_message_id:'missing-permission',
+    const {body}=await post('processInboundEmail',{provider:'manual',provider_message_id:'missing-permission-'+Date.now(),
       from_email:'staff@makehaven.org',to_emails:[ROUTE_ADDRESS],cc_emails:['test@example.org'],
       subject:'Introduction',text_body:'An introduction'});
     assert.equal(body.review_required,true);
     assert.ok(!body.referral_id);
   });
   it('checks the sender and records only the test receipt',async()=>{
-    const {mailbox}=await import('./outreach');
     const route=(await db.collection('inbound_routes').where('route_address','==',ROUTE_ADDRESS).get()).docs[0];
     const id='a'.repeat(32);
     const ref=db.doc('bcc_checks/test');

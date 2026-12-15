@@ -33,6 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+const outreach_1 = require("./outreach");
 const content_1 = require("./agreements/content");
 /**
  * Integration tests for the inbound email pipeline.
@@ -426,18 +427,17 @@ Jordan` + permission,
 });
 (0, node_test_1.describe)('BCC safeguards', () => {
     (0, node_test_1.it)('holds an email without permission even for a known sender', async () => {
-        const { body } = await post('processInboundEmail', { provider: 'manual', provider_message_id: 'missing-permission',
+        const { body } = await post('processInboundEmail', { provider: 'manual', provider_message_id: 'missing-permission-' + Date.now(),
             from_email: 'staff@makehaven.org', to_emails: [ROUTE_ADDRESS], cc_emails: ['test@example.org'],
             subject: 'Introduction', text_body: 'An introduction' });
         assert.equal(body.review_required, true);
         assert.ok(!body.referral_id);
     });
     (0, node_test_1.it)('checks the sender and records only the test receipt', async () => {
-        const { mailbox } = await Promise.resolve().then(() => __importStar(require('./outreach')));
         const route = (await db.collection('inbound_routes').where('route_address', '==', ROUTE_ADDRESS).get()).docs[0];
         const id = 'a'.repeat(32);
         const ref = db.doc('bcc_checks/test');
-        await ref.set({ id, route: route.id, sender: mailbox('staff@makehaven.org'), expires: Date.now() + 30000 });
+        await ref.set({ id, route: route.id, sender: (0, outreach_1.mailbox)('staff@makehaven.org'), expires: Date.now() + 30000 });
         const check = async (from_email) => post('processInboundEmail', { provider: 'manual', from_email,
             to_emails: [ROUTE_ADDRESS], provider_message_id: 'check-1', subject: 'Nexus BCC test ' + id, text_body: 'Test' });
         await check('other@makehaven.org');
