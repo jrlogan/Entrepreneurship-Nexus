@@ -46,6 +46,8 @@ export class FirebaseNetworkProfilesRepo implements NetworkProfilesRepo {
       person_id: personId,
       [FIELDS[choice]]: toggle(profile?.[FIELDS[choice]], ecosystemId, on),
       consent_updated_at: now,
+      // So a partner re-sending older answers cannot undo this choice.
+      choices_updated_at: { [ecosystemId]: now },
     };
     // Leaving the network also switches off listing and sharing there.
     if (choice === 'withdrawn' && on) {

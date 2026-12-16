@@ -1,8 +1,28 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.validateReturnUrl = exports.createConsentLink = exports.appBaseUrl = exports.hashToken = exports.readConsentState = exports.recordFounderConsent = void 0;
+exports.validateReturnUrl = exports.createConsentLink = exports.appBaseUrl = exports.hashToken = exports.readConsentState = exports.recordFounderConsent = exports.supersededByFounder = void 0;
 const crypto_1 = require("crypto");
 const terms_1 = require("./terms");
+const VIA_LABEL = {
+    partner_form: 'partner signup form',
+    consent_page: 'consent page',
+    network_choice: 'network choice at sign-in',
+};
+/**
+ * A partner stores a founder's answers and sends them again on every sync.
+ * Once the founder has chosen for themself in Nexus — left a network, or
+ * changed their listing — older answers must not undo that. Answers with no
+ * `accepted_at` cannot show they are newer, so the founder's choice stands.
+ */
+const supersededByFounder = (profile, ecosystemId, choices) => {
+    const left = Array.isArray(profile?.withdrawn_ecosystems) && profile.withdrawn_ecosystems.includes(ecosystemId);
+    // Departures recorded before per-network times were kept have only this one.
+    const chosenAt = profile?.choices_updated_at?.[ecosystemId] || (left ? profile?.consent_updated_at : undefined);
+    if (!chosenAt)
+        return left;
+    return !choices.accepted_at_given || choices.accepted_at <= chosenAt;
+};
+exports.supersededByFounder = supersededByFounder;
 const arrayUnion = (current, value, include) => {
     const list = Array.isArray(current) ? current.filter((v) => typeof v === 'string') : [];
     const without = list.filter((v) => v !== value);
@@ -42,6 +62,8 @@ const recordFounderConsent = async (db, args) => {
         withdrawn_ecosystems: arrayUnion(profile.withdrawn_ecosystems, ecosystemId, false),
         // When they agreed, per network — what the re-consent lever compares against.
         terms_accepted_at: { ...(profile.terms_accepted_at || {}), [ecosystemId]: choices.accepted_at },
+        // The founder answered us directly (see supersededByFounder).
+        ...(via === 'partner_form' ? {} : { choices_updated_at: { [ecosystemId]: now } }),
         consent_updated_at: now,
         consent_via: via,
     }, { merge: true });
@@ -51,7 +73,7 @@ const recordFounderConsent = async (db, args) => {
         action: 'acknowledged',
         resource_id: personId,
         viewer_id: ecosystemId,
-        reason: `Accepted the network compact and privacy notice (${via === 'partner_form' ? 'partner signup form' : 'consent page'}); directory listing ${choices.directory_listing ? 'on' : 'off'}, detail sharing ${choices.share_details ? 'on' : 'off'}.`,
+        reason: `Accepted the network compact and privacy notice (${VIA_LABEL[via]}); directory listing ${choices.directory_listing ? 'on' : 'off'}, detail sharing ${choices.share_details ? 'on' : 'off'}.`,
         attested_by_org_id: attestedByOrgId || null,
     });
     batch.set(db.collection('audit_logs').doc(), {

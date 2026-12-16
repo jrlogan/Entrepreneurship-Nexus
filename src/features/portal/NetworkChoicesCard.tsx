@@ -16,9 +16,12 @@ import { FOUNDER_AGREEMENTS } from '../../../functions/src/consent/terms';
 export const NetworkChoicesCard = ({
   networks,
   onChange,
+  onChooseNetworks,
 }: {
   networks: { id: string; name: string }[];
   onChange?: () => void;
+  /** Given when their organizations belong to more than one network. */
+  onChooseNetworks?: () => void;
 }) => {
   const repos = useRepos();
   const viewer = useViewer();
@@ -93,6 +96,11 @@ export const NetworkChoicesCard = ({
   return (
     <Card title="Your network choices" className="border-t-4 border-t-[#8b1919]">
       <div className="space-y-4">
+        {onChooseNetworks && (
+          <button type="button" onClick={onChooseNetworks} className="text-sm font-semibold text-[#8b1919] underline-offset-2 hover:underline">
+            Choose which networks I’m in
+          </button>
+        )}
         {networks.length > 1 && (
           <select
             aria-label="Network these choices apply to"

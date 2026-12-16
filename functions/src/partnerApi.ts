@@ -83,6 +83,7 @@ import {
   hashToken,
   readConsentState,
   recordFounderConsent,
+  supersededByFounder,
   validateReturnUrl,
 } from './consent/recordConsent';
 
@@ -349,7 +350,7 @@ const indexExternalRef = async (
  * accumulating rows. An existing elevated role (staff, manager) is preserved —
  * a partner push must never silently demote someone to 'entrepreneur'.
  */
-const ensureEcosystemMembership = async (
+export const ensureEcosystemMembership = async (
   db: FirebaseFirestore.Firestore,
   personId: string,
   ecosystemId: string
@@ -725,7 +726,8 @@ const applyPartnerConsent = async (
   choices: FounderConsentChoices | null,
   terms: Awaited<ReturnType<typeof buildConsentTerms>> | null,
 ) => {
-  if (choices && terms) {
+  const profile = choices && (await db.collection('network_profiles').doc(personId).get()).data();
+  if (choices && terms && !supersededByFounder(profile || undefined, ecosystemId, choices)) {
     await recordFounderConsent(db, {
       personId,
       ecosystemId,
@@ -913,7 +915,10 @@ export const partnerUpsertPerson = onRequest({ invoker: 'public' }, async (req, 
     // person_memberships is the source of truth; the syncPersonEcosystems
     // trigger denormalizes it onto the person. Writing the membership (rather
     // than the array directly) keeps that single path intact.
-    await ensureEcosystemMembership(db, existing.id, ecosystemId);
+    //
+    // Someone who left this network stays out unless they agreed again since.
+    const consent = await applyPartnerConsent(db, existing.id, ecosystemId, esoOrgId, consentChoices, terms);
+    if (!consent.withdrawn) await ensureEcosystemMembership(db, existing.id, ecosystemId);
 
     await logAudit(db, 'partner_person_linked', authContext.organization_id, {
       nexus_id: existing.id,
@@ -921,7 +926,6 @@ export const partnerUpsertPerson = onRequest({ invoker: 'public' }, async (req, 
       ecosystem_id: ecosystemId,
       via: emailMatch.via,
     });
-    const consent = await applyPartnerConsent(db, existing.id, ecosystemId, esoOrgId, consentChoices, terms);
     const noticeSent = consentChoices ? false : await ensureConsentNotice(db, existing.id, firstName, email, ecosystemId, esoOrgId);
     res.json({ ok: true, nexus_id: existing.id, action: 'linked', consent, consent_notice_sent: noticeSent, ...outdated });
     return;
@@ -2928,6 +2932,14 @@ export const oidcExchangeToken = onRequest({ invoker: 'public' }, async (req, re
     last_name: userLastName,
   });
 
+  const providerOrg = await db.collection('organizations').doc(provider.organization_id).get();
+  const providerNetworks = [...new Set([
+    provider.ecosystem_id,
+    ...((providerOrg.get('ecosystem_ids') as string[] | undefined) || []),
+  ])].filter(Boolean);
+  const personNetworks = (doc: admin.firestore.DocumentSnapshot): string[] =>
+    [doc.get('ecosystem_id'), ...((doc.get('ecosystem_ids') as string[] | undefined) || [])].filter(Boolean);
+
   let personId = '';
   let authUid = '';
   let isNewAccount = false;
@@ -2944,14 +2956,21 @@ export const oidcExchangeToken = onRequest({ invoker: 'public' }, async (req, re
     let createdNew = false;
     if (!existingUid) {
       try {
+        // The access rules recognize someone by their login ID matching the
+        // ID of their person record. A record a partner created before the
+        // person first signed in has its own ID, so the login takes that ID;
+        // otherwise they could not open their own record.
         const fbUser = await admin.auth().createUser({
+          uid: personDoc.id,
           email: userEmail,
           displayName: `${userFirstName} ${userLastName}`.trim(),
         });
         existingUid = fbUser.uid;
         createdNew = true;
       } catch (err: any) {
-        if (err.code === 'auth/email-already-exists') {
+        if (err.code === 'auth/uid-already-exists') {
+          existingUid = personDoc.id;
+        } else if (err.code === 'auth/email-already-exists') {
           const fbUser = await admin.auth().getUserByEmail(userEmail);
           existingUid = fbUser.uid;
         } else {
@@ -2962,6 +2981,12 @@ export const oidcExchangeToken = onRequest({ invoker: 'public' }, async (req, re
         { auth_uid: existingUid, updated_at: new Date().toISOString() },
         { merge: true }
       );
+      // Agreements made in a partner's form before this login existed are
+      // theirs too. Without this they would be asked to agree a second time.
+      const earlier = await db.collection('agreement_acceptances').where('person_id', '==', personDoc.id).get();
+      await Promise.all(earlier.docs
+        .filter((d) => !d.get('auth_uid'))
+        .map((d) => d.ref.update({ auth_uid: existingUid })));
     }
     return { authUid: existingUid, isNew: createdNew };
   };
@@ -2987,14 +3012,13 @@ export const oidcExchangeToken = onRequest({ invoker: 'public' }, async (req, re
       return;
     } else if (
       !(
-        (provider.ecosystem_id &&
-          ((personDoc.get('ecosystem_id') as string) === provider.ecosystem_id ||
-            ((personDoc.get('ecosystem_ids') as string[] | undefined) || []).includes(provider.ecosystem_id))) ||
+        personNetworks(personDoc).some((id) => providerNetworks.includes(id)) ||
         ((personDoc.get('primary_organization_id') || personDoc.get('organization_id') || '') === provider.organization_id)
       )
     ) {
       // Any auto-link must stay within the provider's own scope, whichever
-      // tier matched.
+      // tier matched. That scope is every network its organization belongs to:
+      // someone who opted out of one is still reachable through another.
       //
       // This guard used to apply only to `email_exact`, which left the
       // external_ref tier unscoped — and that tier is attacker-reachable: a
@@ -3104,6 +3128,11 @@ export const oidcExchangeToken = onRequest({ invoker: 'public' }, async (req, re
     }
   }
 
+  // Records created below are filed under the networks this person is in.
+  const personNow = await db.collection('people').doc(personId).get();
+  const shared = [...new Set(personNetworks(personNow))].filter((id) => providerNetworks.includes(id));
+  const recordNetworks = shared.length ? shared : [provider.ecosystem_id];
+
   // If the provider surfaced an employer organization, provision (or link to)
   // a shell record for it and attach the person. This is the "one click also
   // provisions their company" behavior described in the SSO plan.
@@ -3142,7 +3171,7 @@ export const oidcExchangeToken = onRequest({ invoker: 'public' }, async (req, re
         external_refs: orgRefs,
         managed_by_ids: [],
         operational_visibility: 'restricted',
-        ecosystem_ids: [provider.ecosystem_id],
+        ecosystem_ids: recordNetworks,
         authorized_eso_ids: [],
         status: 'active',
         source: 'oidc_shell',
@@ -3223,7 +3252,7 @@ export const oidcExchangeToken = onRequest({ invoker: 'public' }, async (req, re
           external_refs: ventureRefs,
           managed_by_ids: [],
           operational_visibility: 'restricted',
-          ecosystem_ids: [provider.ecosystem_id],
+          ecosystem_ids: recordNetworks,
           authorized_eso_ids: [],
           status: 'active',
           source: 'oidc_shell',
@@ -3266,7 +3295,7 @@ export const oidcExchangeToken = onRequest({ invoker: 'public' }, async (req, re
         resolvedVentureOrgIds,
         provider.ecosystem_id,
         new Date().toISOString(),
-      );
+      ).map((a) => ({ ...a, ecosystem_ids: recordNetworks }));
 
       // The person signing in themself, through a provider that lists this
       // venture as theirs, confirms a founder link a partner push left pending.

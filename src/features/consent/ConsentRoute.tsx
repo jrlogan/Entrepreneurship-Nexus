@@ -4,6 +4,7 @@ import { isFirebaseEnabled } from '../../services/firebaseApp';
 import { CONFIG } from '../../app/config';
 import { fetchSignupNetworks } from '../auth/signupNetworksApi';
 import { buildConsentTerms, type ConsentTerms } from '../../../functions/src/consent/terms';
+import { BRAND, Choice, TermsSummary } from './ConsentParts';
 
 /**
  * /consent?token=…  — the hosted consent page.
@@ -36,8 +37,6 @@ type Phase =
   | { kind: 'ready'; session: Session }
   | { kind: 'done'; result: 'accepted' | 'declined'; returnUrl: string | null; returnsTo: string | null };
 
-const BRAND = 'bg-[#8b1919] hover:bg-[#710a0a]';
-
 export const ConsentRoute = () => {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const token = params.get('token') || '';
@@ -47,7 +46,6 @@ export const ConsentRoute = () => {
   const [agreed, setAgreed] = useState(false);
   const [directoryListing, setDirectoryListing] = useState(false);
   const [shareDetails, setShareDetails] = useState(false);
-  const [showFullText, setShowFullText] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
@@ -177,7 +175,7 @@ export const ConsentRoute = () => {
 
         {phase.kind === 'ready' && (() => {
           const { session } = phase;
-          const { summary, choices, documents } = session.terms;
+          const { summary, choices } = session.terms;
           return (
             <div className="rounded-2xl bg-white p-6 shadow-sm sm:p-8">
               <p className="text-sm font-semibold uppercase tracking-wider text-[#8b1919]">{session.requested_by} invites you</p>
@@ -187,35 +185,7 @@ export const ConsentRoute = () => {
                 {summary.intro}
               </p>
 
-              <div className="mt-6 space-y-3">
-                <SummaryRow tone="always" title="Always shared, with organizations you work with" body={summary.always} />
-                <SummaryRow tone="choice" title="Your choice" body={summary.choice} />
-                <SummaryRow tone="never" title="Never shared" body={summary.never} />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowFullText((v) => !v)}
-                className="mt-5 text-sm font-semibold text-[#8b1919] underline-offset-2 hover:underline"
-                aria-expanded={showFullText}
-              >
-                {showFullText ? 'Hide the full terms' : 'Read the full terms'}
-              </button>
-              {showFullText && (
-                <div className="mt-3 max-h-96 space-y-6 overflow-y-auto rounded-lg border border-gray-200 p-4">
-                  {documents.map((docItem) => (
-                    <section key={docItem.type}>
-                      <h2 className="font-semibold">{docItem.title} <span className="text-xs font-normal text-gray-500">version {docItem.version}</span></h2>
-                      {docItem.sections.map((section) => (
-                        <div key={section.heading} className="mt-3">
-                          <h3 className="text-sm font-semibold text-gray-800">{section.heading}</h3>
-                          <p className="text-sm leading-6 text-gray-700">{section.body}</p>
-                        </div>
-                      ))}
-                    </section>
-                  ))}
-                </div>
-              )}
+              <TermsSummary terms={session.terms} />
 
               <fieldset className="mt-8 space-y-4 border-t border-gray-100 pt-6">
                 <legend className="sr-only">Your choices</legend>
@@ -255,37 +225,3 @@ export const ConsentRoute = () => {
     </div>
   );
 };
-
-const SummaryRow = ({ tone, title, body }: { tone: 'always' | 'choice' | 'never'; title: string; body: string }) => {
-  const marker = tone === 'always' ? '●' : tone === 'choice' ? '◐' : '○';
-  return (
-    <div className="flex gap-3 rounded-lg bg-stone-50 p-3">
-      <span aria-hidden className="mt-0.5 text-[#8b1919]">{marker}</span>
-      <div>
-        <div className="text-sm font-semibold">{title}</div>
-        <div className="text-sm text-gray-700">{body}</div>
-      </div>
-    </div>
-  );
-};
-
-const Choice = ({ checked, onChange, label, help, required }: {
-  checked: boolean;
-  onChange: (value: boolean) => void;
-  label: string;
-  help?: string;
-  required?: boolean;
-}) => (
-  <label className="flex cursor-pointer items-start gap-3">
-    <input
-      type="checkbox"
-      className="mt-1 h-4 w-4 accent-[#8b1919]"
-      checked={checked}
-      onChange={(e) => onChange(e.target.checked)}
-    />
-    <span>
-      <span className="text-sm font-medium text-gray-900">{label}{required && <span className="text-[#8b1919]"> *</span>}</span>
-      {help && <span className="block text-xs text-gray-500">{help}</span>}
-    </span>
-  </label>
-);
