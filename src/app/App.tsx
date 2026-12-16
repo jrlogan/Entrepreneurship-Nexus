@@ -59,6 +59,8 @@ import { PlatformAdminView } from '../features/admin/PlatformAdminView';
 import { AdminAccessLogView } from '../features/admin/AdminAccessLogView';
 import { AuthGateView } from '../features/auth/AuthGateView';
 import { AgreementGate } from '../shared/ui/AgreementGate';
+import { NetworkChoiceGate } from '../features/auth/NetworkChoiceGate';
+import { fetchNetworkOffer, type NetworkOffer } from '../features/auth/networkChoiceApi';
 import { LinkedAccountBanner } from '../features/sso/LinkedAccountBanner';
 import { MyVenturesView } from '../features/portal/MyVenturesView';
 import { DemoWalkthrough } from '../features/onboarding/DemoWalkthrough';
@@ -219,6 +221,8 @@ const App = () => {
   }, [pendingInviteToken]);
 
   // Agreement gate — shown to users who have not yet accepted required agreements
+  const [networkOffer, setNetworkOffer] = useState<NetworkOffer | null>(null);
+  const [isChoosingNetworks, setIsChoosingNetworks] = useState(false);
   const [pendingAgreementType, setPendingAgreementType] = useState<import('../domain/agreements/types').AgreementType | null>(null);
 
   // Context Management
@@ -467,6 +471,19 @@ const App = () => {
               sessionStorage.removeItem('pending_invite_token');
             }
           } catch { /* non-fatal — invite may already be accepted or expired */ }
+
+          // Someone whose organizations belong to several networks chooses
+          // which to be in. That screen records their agreement too, so the
+          // single-network agreement check below waits for it.
+          if (!CONFIG.IS_DEMO_MODE && isFirebaseEnabled() && matchedUser.system_role === 'entrepreneur') {
+            const offer = await fetchNetworkOffer().catch(() => null);
+            if (cancelled) return;
+            setNetworkOffer(offer);
+            if (offer?.ask) {
+              setIsChoosingNetworks(true);
+              return;
+            }
+          }
 
           // Check agreement acceptance for roles that require it
           if (!CONFIG.IS_DEMO_MODE && isFirebaseEnabled() && session.authUser?.uid) {
@@ -1015,6 +1032,7 @@ const App = () => {
                   services={services}
                   actingOrgId={currentOrgId}
                   onRefresh={refreshData}
+                  onChooseNetworks={networkOffer && networkOffer.networks.length > 1 ? () => setIsChoosingNetworks(true) : undefined}
                   onSelectOrganization={navigateToOrg}
                   onCreateOrganization={() => setIsAddOrgOpen(true)}
                   currentEcosystem={currentEcosystem}
@@ -1102,6 +1120,17 @@ const App = () => {
               </div>
            )}
       </AppShell>
+
+      {isChoosingNetworks && networkOffer && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-stone-50">
+          <NetworkChoiceGate
+            networks={networkOffer.networks}
+            // Memberships, data and access all change, so start clean.
+            onSaved={() => window.location.assign('/')}
+            onCancel={networkOffer.ask ? undefined : () => setIsChoosingNetworks(false)}
+          />
+        </div>
+      )}
 
       {/* Onboarding Data-Sharing Acknowledgment. onAccepted re-checks the
           required list so users with multiple missing agreements (e.g. an

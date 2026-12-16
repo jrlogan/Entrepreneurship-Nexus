@@ -230,6 +230,12 @@ components:
         accepted_at:
           type: string
           format: date-time
+          description: >-
+            When the founder agreed in your form. Send it whenever you re-send
+            stored answers. Once a founder has left the network or changed
+            their choices in Nexus, answers that are older, or that have no
+            accepted_at, are not recorded; the returned consent state is what
+            currently applies.
 
     ConsentState:
       type: object

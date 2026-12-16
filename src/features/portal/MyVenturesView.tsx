@@ -22,12 +22,13 @@ interface MyVenturesProps {
     services: Service[];
     actingOrgId?: string;
     onRefresh?: () => void;
+    onChooseNetworks?: () => void;
     onSelectOrganization?: (id: string) => void;
     onCreateOrganization?: () => void;
     currentEcosystem?: Ecosystem;
 }
 
-export const MyVenturesView = ({ person, organizations, people, interactions, referrals, services, actingOrgId, onRefresh, onSelectOrganization, onCreateOrganization, currentEcosystem }: MyVenturesProps) => {
+export const MyVenturesView = ({ person, organizations, people, interactions, referrals, services, actingOrgId, onRefresh, onChooseNetworks, onSelectOrganization, onCreateOrganization, currentEcosystem }: MyVenturesProps) => {
     const repos = useRepos();
     const viewer = useViewer();
     const ecosystems = useEcosystems();
@@ -516,7 +517,7 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
                         )}
                     </Card>
 
-                    <NetworkChoicesCard networks={myNetworks} onChange={onRefresh} />
+                    <NetworkChoicesCard networks={myNetworks} onChange={onRefresh} onChooseNetworks={onChooseNetworks} />
 
                     <NetworkPartnersCard organizations={organizations} ecosystemId={viewer.ecosystemId} networkName={currentEcosystem?.name} />
 

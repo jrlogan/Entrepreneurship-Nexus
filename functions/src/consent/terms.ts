@@ -139,6 +139,8 @@ export interface FounderConsentChoices {
   share_details: boolean;
   /** When the founder ticked the box, per the partner's system. */
   accepted_at: string;
+  /** False when the partner left `accepted_at` out and it defaulted to now. */
+  accepted_at_given?: boolean;
 }
 
 export type ConsentParseResult =
@@ -186,6 +188,7 @@ export const parseFounderConsent = (input: unknown, current: ConsentTerms, now: 
       directory_listing: body.directory_listing === true,
       share_details: body.share_details === true,
       accepted_at: acceptedAt,
+      accepted_at_given: body.accepted_at !== undefined,
     },
   };
 };

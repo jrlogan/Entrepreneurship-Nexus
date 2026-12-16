@@ -55,6 +55,15 @@ received (a declined referral does not count for the receiver), an activity it
 logged, a record it pushed through the API, or a venture it manages. Working
 with a venture counts as working with its founders, and vice versa.
 
+When the organizations a founder came through belong to several networks, the
+founder chooses which to be in at first sign-in (`functions/src/networkChoice.ts`).
+Every network starts ticked, nothing is joined until they agree, and a network they
+untick is recorded as left. They can reopen the choice from their network choices.
+
+Partners store a founder's answers and re-send them on every sync. Answers older than
+the founder's own latest choice in Nexus are ignored (`supersededByFounder`), so a
+sync cannot put back someone who left or re-list someone who opted out.
+
 Operators (ecosystem managers, platform admins) see the facts across the
 network, to run it and produce statistics — never details or notes.
 

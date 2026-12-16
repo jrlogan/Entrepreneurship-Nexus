@@ -4743,6 +4743,7 @@ export const previewQueuedNotices = onRequest({ invoker: 'public' }, async (req,
 
 // ─── Network view — the redacting read path (see privacy/policy.ts) ──────────
 export { getNetworkView, getNetworkStats } from './privacy/networkView';
+export { networkChoice } from './networkChoice';
 
 // ─── Consent notice for people staff add by hand (no partner system needed) ──
 export { onPersonCreatedNotifyConsent } from './consent/notifyOnCreate';

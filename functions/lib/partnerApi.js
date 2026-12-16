@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.partnerListDestinations = exports.oidcLinkAccount = exports.oidcExchangeToken = exports.oidcGetProvider = exports.oidcGetProviders = exports.partnerRegisterOidcProvider = exports.partnerLogActivity = exports.partnerListReferrals = exports.partnerUpdateReferral = exports.partnerCreateReferral = exports.consentAccept = exports.getConsentSession = exports.partnerCreateConsentLink = exports.getConsentTerms = exports.onReferralWrittenDeliverWebhooks = exports.onInteractionCreatedDeliverWebhooks = exports.partnerUpsertParticipation = exports.partnerRegisterWebhook = exports.partnerGetPerson = exports.partnerUpsertOrganization = exports.ssoDomainMatchIsTrusted = exports.partnerUpsertPerson = exports.ensureConsentNotice = void 0;
+exports.partnerListDestinations = exports.oidcLinkAccount = exports.oidcExchangeToken = exports.oidcGetProvider = exports.oidcGetProviders = exports.partnerRegisterOidcProvider = exports.partnerLogActivity = exports.partnerListReferrals = exports.partnerUpdateReferral = exports.partnerCreateReferral = exports.consentAccept = exports.getConsentSession = exports.partnerCreateConsentLink = exports.getConsentTerms = exports.onReferralWrittenDeliverWebhooks = exports.onInteractionCreatedDeliverWebhooks = exports.partnerUpsertParticipation = exports.partnerRegisterWebhook = exports.partnerGetPerson = exports.partnerUpsertOrganization = exports.ssoDomainMatchIsTrusted = exports.partnerUpsertPerson = exports.ensureConsentNotice = exports.ensureEcosystemMembership = void 0;
 const partnerRouting_1 = require("./partnerRouting");
 const pilotAccess_1 = require("./pilotAccess");
 const postmark_1 = require("./postmark");
@@ -273,6 +273,7 @@ const ensureEcosystemMembership = async (db, personId, ecosystemId) => {
         await personRef.set({ ecosystem_ids: [...current, ecosystemId] }, { merge: true });
     }
 };
+exports.ensureEcosystemMembership = ensureEcosystemMembership;
 /**
  * Resolves an external ref to its entity.
  *
@@ -556,7 +557,8 @@ exports.ensureConsentNotice = ensureConsentNotice;
  * details, without ever seeing anything else about them.
  */
 const applyPartnerConsent = async (db, personId, ecosystemId, orgId, choices, terms) => {
-    if (choices && terms) {
+    const profile = choices && (await db.collection('network_profiles').doc(personId).get()).data();
+    if (choices && terms && !(0, recordConsent_1.supersededByFounder)(profile || undefined, ecosystemId, choices)) {
         await (0, recordConsent_1.recordFounderConsent)(db, {
             personId,
             ecosystemId,
@@ -734,14 +736,17 @@ exports.partnerUpsertPerson = (0, https_1.onRequest)({ invoker: 'public' }, asyn
         // person_memberships is the source of truth; the syncPersonEcosystems
         // trigger denormalizes it onto the person. Writing the membership (rather
         // than the array directly) keeps that single path intact.
-        await ensureEcosystemMembership(db, existing.id, ecosystemId);
+        //
+        // Someone who left this network stays out unless they agreed again since.
+        const consent = await applyPartnerConsent(db, existing.id, ecosystemId, esoOrgId, consentChoices, terms);
+        if (!consent.withdrawn)
+            await (0, exports.ensureEcosystemMembership)(db, existing.id, ecosystemId);
         await logAudit(db, 'partner_person_linked', authContext.organization_id, {
             nexus_id: existing.id,
             external_ref: ref,
             ecosystem_id: ecosystemId,
             via: emailMatch.via,
         });
-        const consent = await applyPartnerConsent(db, existing.id, ecosystemId, esoOrgId, consentChoices, terms);
         const noticeSent = consentChoices ? false : await (0, exports.ensureConsentNotice)(db, existing.id, firstName, email, ecosystemId, esoOrgId);
         res.json({ ok: true, nexus_id: existing.id, action: 'linked', consent, consent_notice_sent: noticeSent, ...outdated });
         return;
@@ -2599,6 +2604,12 @@ exports.oidcExchangeToken = (0, https_1.onRequest)({ invoker: 'public' }, async 
         first_name: userFirstName,
         last_name: userLastName,
     });
+    const providerOrg = await db.collection('organizations').doc(provider.organization_id).get();
+    const providerNetworks = [...new Set([
+            provider.ecosystem_id,
+            ...(providerOrg.get('ecosystem_ids') || []),
+        ])].filter(Boolean);
+    const personNetworks = (doc) => [doc.get('ecosystem_id'), ...(doc.get('ecosystem_ids') || [])].filter(Boolean);
     let personId = '';
     let authUid = '';
     let isNewAccount = false;
@@ -2612,7 +2623,12 @@ exports.oidcExchangeToken = (0, https_1.onRequest)({ invoker: 'public' }, async 
         let createdNew = false;
         if (!existingUid) {
             try {
+                // The access rules recognize someone by their login ID matching the
+                // ID of their person record. A record a partner created before the
+                // person first signed in has its own ID, so the login takes that ID;
+                // otherwise they could not open their own record.
                 const fbUser = await admin.auth().createUser({
+                    uid: personDoc.id,
                     email: userEmail,
                     displayName: `${userFirstName} ${userLastName}`.trim(),
                 });
@@ -2620,7 +2636,10 @@ exports.oidcExchangeToken = (0, https_1.onRequest)({ invoker: 'public' }, async 
                 createdNew = true;
             }
             catch (err) {
-                if (err.code === 'auth/email-already-exists') {
+                if (err.code === 'auth/uid-already-exists') {
+                    existingUid = personDoc.id;
+                }
+                else if (err.code === 'auth/email-already-exists') {
                     const fbUser = await admin.auth().getUserByEmail(userEmail);
                     existingUid = fbUser.uid;
                 }
@@ -2629,6 +2648,12 @@ exports.oidcExchangeToken = (0, https_1.onRequest)({ invoker: 'public' }, async 
                 }
             }
             await personDoc.ref.set({ auth_uid: existingUid, updated_at: new Date().toISOString() }, { merge: true });
+            // Agreements made in a partner's form before this login existed are
+            // theirs too. Without this they would be asked to agree a second time.
+            const earlier = await db.collection('agreement_acceptances').where('person_id', '==', personDoc.id).get();
+            await Promise.all(earlier.docs
+                .filter((d) => !d.get('auth_uid'))
+                .map((d) => d.ref.update({ auth_uid: existingUid })));
         }
         return { authUid: existingUid, isNew: createdNew };
     };
@@ -2653,12 +2678,11 @@ exports.oidcExchangeToken = (0, https_1.onRequest)({ invoker: 'public' }, async 
             });
             return;
         }
-        else if (!((provider.ecosystem_id &&
-            (personDoc.get('ecosystem_id') === provider.ecosystem_id ||
-                (personDoc.get('ecosystem_ids') || []).includes(provider.ecosystem_id))) ||
+        else if (!(personNetworks(personDoc).some((id) => providerNetworks.includes(id)) ||
             ((personDoc.get('primary_organization_id') || personDoc.get('organization_id') || '') === provider.organization_id))) {
             // Any auto-link must stay within the provider's own scope, whichever
-            // tier matched.
+            // tier matched. That scope is every network its organization belongs to:
+            // someone who opted out of one is still reachable through another.
             //
             // This guard used to apply only to `email_exact`, which left the
             // external_ref tier unscoped — and that tier is attacker-reachable: a
@@ -2765,6 +2789,10 @@ exports.oidcExchangeToken = (0, https_1.onRequest)({ invoker: 'public' }, async 
             });
         }
     }
+    // Records created below are filed under the networks this person is in.
+    const personNow = await db.collection('people').doc(personId).get();
+    const shared = [...new Set(personNetworks(personNow))].filter((id) => providerNetworks.includes(id));
+    const recordNetworks = shared.length ? shared : [provider.ecosystem_id];
     // If the provider surfaced an employer organization, provision (or link to)
     // a shell record for it and attach the person. This is the "one click also
     // provisions their company" behavior described in the SSO plan.
@@ -2802,7 +2830,7 @@ exports.oidcExchangeToken = (0, https_1.onRequest)({ invoker: 'public' }, async 
                 external_refs: orgRefs,
                 managed_by_ids: [],
                 operational_visibility: 'restricted',
-                ecosystem_ids: [provider.ecosystem_id],
+                ecosystem_ids: recordNetworks,
                 authorized_eso_ids: [],
                 status: 'active',
                 source: 'oidc_shell',
@@ -2880,7 +2908,7 @@ exports.oidcExchangeToken = (0, https_1.onRequest)({ invoker: 'public' }, async 
                     external_refs: ventureRefs,
                     managed_by_ids: [],
                     operational_visibility: 'restricted',
-                    ecosystem_ids: [provider.ecosystem_id],
+                    ecosystem_ids: recordNetworks,
                     authorized_eso_ids: [],
                     status: 'active',
                     source: 'oidc_shell',
@@ -2914,7 +2942,7 @@ exports.oidcExchangeToken = (0, https_1.onRequest)({ invoker: 'public' }, async 
             const personSnap = await personRef.get();
             const existingAffiliations = personSnap.get('organization_affiliations') || [];
             // Same shape the partner API writes for founder_ref (partnerOrgFields.ts).
-            const additions = (0, partnerOrgFields_1.newFounderAffiliations)(existingAffiliations, resolvedVentureOrgIds, provider.ecosystem_id, new Date().toISOString());
+            const additions = (0, partnerOrgFields_1.newFounderAffiliations)(existingAffiliations, resolvedVentureOrgIds, provider.ecosystem_id, new Date().toISOString()).map((a) => ({ ...a, ecosystem_ids: recordNetworks }));
             // The person signing in themself, through a provider that lists this
             // venture as theirs, confirms a founder link a partner push left pending.
             const resolvedSet = new Set(resolvedVentureOrgIds);

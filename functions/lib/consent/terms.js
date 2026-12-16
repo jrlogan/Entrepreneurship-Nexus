@@ -142,6 +142,7 @@ const parseFounderConsent = (input, current, now = new Date()) => {
             directory_listing: body.directory_listing === true,
             share_details: body.share_details === true,
             accepted_at: acceptedAt,
+            accepted_at_given: body.accepted_at !== undefined,
         },
     };
 };

@@ -8,6 +8,12 @@
  */
 export type SignupNetwork = { id: string; name: string; region: string };
 
+/** `new`: not answered yet. `joined`: agreed to its terms. `left`: opted out. */
+export type NetworkStatus = 'new' | 'joined' | 'left';
+
+/** A network offered to a signed-in person (see networkChoice.ts). */
+export type OfferedNetwork = SignupNetwork & { status: NetworkStatus };
+
 type NetworkRecord = { id: string; data: Record<string, unknown> | undefined };
 
 const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
