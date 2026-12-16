@@ -78,6 +78,7 @@ import { CONFIG } from './config';
 import { useAuthContext } from './AuthProvider';
 import type { InviteSummary } from '../domain/auth/invites';
 import { resolveSessionPerson } from '../domain/auth/resolveSessionPerson';
+import { networkToShow } from '../domain/ecosystems/networkToShow';
 import { getActiveOrganizationAffiliations } from '../domain/people/affiliations';
 import { isFirebaseEnabled } from '../services/firebaseApp';
 import { signOutUser } from '../services/authService';
@@ -326,10 +327,7 @@ const App = () => {
       return;
     }
 
-    const hasMembershipForCurrentEco = activeUser.memberships?.some((membership) => membership.ecosystem_id === currentEcosystemId);
-    if (!hasMembershipForCurrentEco) {
-      setCurrentEcosystemId(activeUser.memberships?.[0]?.ecosystem_id || activeUser.ecosystem_id || DEFAULT_ECO.id);
-    }
+    setCurrentEcosystemId(networkToShow(activeUser, currentEcosystemId, DEFAULT_ECO.id));
   }, [activeUser, currentEcosystemId]);
 
   useEffect(() => {
@@ -456,11 +454,7 @@ const App = () => {
         }
         setResolvedAuthPerson(matchedUser || null);
         if (matchedUser?.memberships?.length) {
-          setCurrentEcosystemId(prev => (
-            matchedUser.memberships.some(membership => membership.ecosystem_id === prev)
-              ? prev
-              : matchedUser.memberships[0].ecosystem_id
-          ));
+          setCurrentEcosystemId(prev => networkToShow(matchedUser, prev));
         }
 
         // Auto-accept any pending invite for already-authenticated users
