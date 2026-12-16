@@ -978,11 +978,12 @@ paths:
   /oidcGetProviders:
     get:
       operationId: oidcGetProviders
-      summary: List OIDC providers for an ecosystem
+      summary: List OIDC providers
       description: |
         Returns public provider info (display name, logo, authorization endpoint,
-        client_id, scopes) for all active OIDC providers in an ecosystem. Used by
-        the Nexus frontend to render "Sign in with …" buttons.
+        client_id, scopes) for the active OIDC providers of one ecosystem, or of every
+        ecosystem when `ecosystem_id` is omitted. Used by the Nexus frontend to
+        render "Sign in with …" buttons.
 
         No API key required — this is a public endpoint.
       tags: [SSO / OIDC]
@@ -990,7 +991,7 @@ paths:
       parameters:
         - name: ecosystem_id
           in: query
-          required: true
+          required: false
           schema:
             type: string
           example: greater-new-haven

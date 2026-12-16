@@ -95,10 +95,17 @@ export const linkAccount = (payload: LinkAccountRequest): Promise<LinkAccountRes
  * call before authentication. Used by LinkedAccountsSection and
  * LinkedAccountBanner to decide which providers to offer.
  */
-export const fetchProviders = async (ecosystemId: string): Promise<ProviderConfig[]> => {
-  if (!ecosystemId) return [];
-  const url = `${getBaseUrl()}/oidcGetProviders?ecosystem_id=${encodeURIComponent(ecosystemId)}`;
-  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+export const fetchProviders = async (ecosystemId: string): Promise<ProviderConfig[]> =>
+  ecosystemId ? loadProviders(`?ecosystem_id=${encodeURIComponent(ecosystemId)}`) : [];
+
+/**
+ * Every network's providers, for the sign-in page: someone signing in with
+ * their organization's account has not told us which network it is in.
+ */
+export const fetchAllProviders = (): Promise<ProviderConfig[]> => loadProviders('');
+
+const loadProviders = async (query: string): Promise<ProviderConfig[]> => {
+  const res = await fetch(`${getBaseUrl()}/oidcGetProviders${query}`, { headers: { Accept: 'application/json' } });
   if (!res.ok) return [];
   const json = await res.json().catch(() => null);
   return ((json as ProvidersListResponse)?.providers || []);

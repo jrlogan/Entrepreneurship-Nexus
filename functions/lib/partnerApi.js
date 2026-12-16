@@ -2315,11 +2315,13 @@ exports.partnerRegisterOidcProvider = (0, https_1.onRequest)({ invoker: 'public'
     res.status(201).json({ ok: true, provider_id: providerId });
 });
 /**
- * GET /oidcGetProviders?ecosystem_id=<id>
+ * GET /oidcGetProviders[?ecosystem_id=<id>]
  *
- * Returns the list of active OIDC providers for an ecosystem — the info
- * the frontend needs to render "Sign in with [ESO]" buttons and initiate
- * the PKCE flow. client_secret is never included.
+ * Returns the active OIDC providers — the info the frontend needs to render
+ * "Sign in with [ESO]" buttons and initiate the PKCE flow. With ecosystem_id,
+ * only that network's providers; without it, all of them, for the sign-in
+ * page, where nobody has said which network they belong to yet.
+ * client_secret is never included.
  *
  * No auth required — this is public metadata.
  */
@@ -2332,15 +2334,9 @@ exports.oidcGetProviders = (0, https_1.onRequest)({ invoker: 'public' }, async (
         return;
     }
     const ecosystemId = normalize(req.query?.ecosystem_id);
-    if (!ecosystemId) {
-        res.status(400).json({ error: 'ecosystem_id query parameter is required' });
-        return;
-    }
     const db = admin.firestore();
-    const snap = await db.collection('oidc_providers')
-        .where('ecosystem_id', '==', ecosystemId)
-        .where('status', '==', 'active')
-        .get();
+    const active = db.collection('oidc_providers').where('status', '==', 'active');
+    const snap = await (ecosystemId ? active.where('ecosystem_id', '==', ecosystemId) : active).get();
     const providers = snap.docs.map(doc => {
         const d = doc.data();
         return {

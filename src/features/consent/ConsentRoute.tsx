@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { callHttpFunction } from '../../services/httpFunctionClient';
 import { isFirebaseEnabled } from '../../services/firebaseApp';
 import { CONFIG } from '../../app/config';
+import { fetchSignupNetworks } from '../auth/signupNetworksApi';
 import { buildConsentTerms, type ConsentTerms } from '../../../functions/src/consent/terms';
 
 /**
@@ -56,6 +57,9 @@ export const ConsentRoute = () => {
       try {
         if (isDemo) {
           const terms = await buildConsentTerms();
+          // Name the network the way a real request would, so the preview
+          // follows a rename. Same fallback as the server's.
+          const networks = CONFIG.IS_DEMO_MODE || !isFirebaseEnabled() ? [] : await fetchSignupNetworks().catch(() => []);
           if (!cancelled) {
             setDirectoryListing(terms.choices.directory_listing.default);
             setPhase({
@@ -64,7 +68,7 @@ export const ConsentRoute = () => {
                 status: 'pending',
                 first_name: 'Grace',
                 requested_by: 'MakeHaven',
-                network_name: 'the New Haven entrepreneurship network',
+                network_name: networks[0]?.name || 'the regional entrepreneurship network',
                 returns_to: null,
                 current: { terms_accepted: false, directory_listed: false, shares_details: false },
                 terms,

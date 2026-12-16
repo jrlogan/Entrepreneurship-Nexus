@@ -1,4 +1,5 @@
 import { coachingAction, coachingFeed, CoachingError } from './coaching';
+import { signupNetworks } from './networks';
 import { setPartnerTier, onboardingContacts } from './partnerSetup';
 import { eligiblePartner, validId, validRoute, canSendFor } from './partnerRouting';
 import { integrationAllowed, staffPaused, paused as partnerPaused, control } from './pilotAccess';
@@ -2949,6 +2950,16 @@ export const listInvites = onRequest({ invoker: 'public' }, async (req, res) => 
   } catch {
     res.status(401).json({ error: 'Invalid authentication token' });
   }
+});
+
+// Public: the sign-up screen calls this before anyone is signed in.
+export const listSignupNetworks = onRequest({ invoker: 'public' }, async (req, res) => {
+  if (handlePreflight(req, res)) {
+    return;
+  }
+  setCors(res);
+  const snapshot = await db.collection('ecosystems').get();
+  res.json({ networks: signupNetworks(snapshot.docs.map((doc) => ({ id: doc.id, data: doc.data() }))) });
 });
 
 export const getInviteSummary = onRequest({ invoker: 'public' }, async (req, res) => {

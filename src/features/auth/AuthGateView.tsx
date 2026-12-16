@@ -1,16 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import type { Ecosystem, InviteSummary, Organization } from '../../domain/types';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { InviteSummary, Organization } from '../../domain/types';
 import { FirebaseAuthPanel } from '../../shared/ui/FirebaseAuthPanel';
 import { createUserWithEmail, sendPasswordReset, signInWithEmail, signInWithGoogle, signOutUser } from '../../services/authService';
-import { getDocument } from '../../services/firestoreClient';
-import { isEmulatorMode } from '../../services/firebaseConfig';
 import { callHttpFunction } from '../../services/httpFunctionClient';
 import { CONFIG } from '../../app/config';
 import { AgreementCheckbox } from '../../shared/ui/AgreementGate';
 import { FirebaseAgreementsRepo } from '../../data/repos/firebase/agreements';
 import type { AgreementType } from '../../domain/agreements/types';
 import { isFirebaseEnabled } from '../../services/firebaseApp';
-import { fetchProviders, type ProviderConfig } from '../sso/ssoApi';
+import { fetchAllProviders, fetchProviders, type ProviderConfig } from '../sso/ssoApi';
+import { NetworkField } from './NetworkField';
+import { fetchSignupNetworks, type SignupNetwork } from './signupNetworksApi';
 
 const agreementsRepo = new FirebaseAgreementsRepo();
 const GITHUB_REPOSITORY_URL = 'https://github.com/jrlogan/Entrepreneurship-Nexus';
@@ -20,7 +20,6 @@ interface AuthGateViewProps {
   authUserEmail?: string | null;
   authUid?: string | null; // kept for future use (e.g. invite token binding)
   organizations: Organization[];
-  ecosystems: Ecosystem[];
 }
 
 type SignupFormState = {
@@ -60,7 +59,6 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   status,
   authUserEmail,
   organizations,
-  ecosystems,
 }) => {
   const [inviteSummary, setInviteSummary] = useState<InviteSummary | null>(null);
   const [isLoadingInvite, setIsLoadingInvite] = useState(false);
@@ -69,7 +67,11 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [genericAuthMode, setGenericAuthMode] = useState<'signin' | 'signup' | null>(null);
-  const [displayEcosystems, setDisplayEcosystems] = useState<Ecosystem[]>(ecosystems);
+  // null until loaded. Never filled from the sample networks compiled into the
+  // app: signing someone up to a network that does not exist is worse than
+  // asking them to try again.
+  const [networks, setNetworks] = useState<SignupNetwork[] | null>(null);
+  const [networksFailed, setNetworksFailed] = useState(false);
   const [signInForm, setSignInForm] = useState<SignInFormState>({
     email: authUserEmail || '',
     password: '',
@@ -85,18 +87,15 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
     }
     try { return sessionStorage.getItem('pending_invite_token') || ''; } catch { return ''; }
   }, []);
-  const defaultEcosystemId = displayEcosystems[0]?.id || '';
+  const defaultEcosystemId = networks?.[0]?.id || '';
   const inviteEcosystemId = inviteSummary?.ecosystem_id || '';
   const effectiveEcosystemId = inviteEcosystemId || defaultEcosystemId;
   const inviteOrganization = inviteSummary?.organization_id
     ? organizations.find((organization) => organization.id === inviteSummary.organization_id) || null
     : null;
-  const inviteEcosystem = inviteSummary?.ecosystem_id
-    ? displayEcosystems.find((ecosystem) => ecosystem.id === inviteSummary.ecosystem_id) || null
-    : null;
-  // The server's name wins: it knows every network, while this screen (shown
-  // before sign-in) only knows the sample networks compiled into the app.
-  const inviteEcosystemName = inviteSummary?.ecosystem_name?.trim() || inviteEcosystem?.name || '';
+  const inviteEcosystemName = inviteSummary?.ecosystem_name?.trim()
+    || networks?.find((network) => network.id === inviteEcosystemId)?.name
+    || '';
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const ESO_ROLES = new Set(['eso_staff', 'eso_admin', 'eso_coach']);
   const requiredAgreementType: AgreementType = inviteSummary && ESO_ROLES.has(inviteSummary.invited_role)
@@ -117,14 +116,12 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   // server via partnerRegisterOidcProvider shows up here automatically; the
   // buttons hand off to the existing /sso/<providerId> PKCE flow.
   const [ssoProviders, setSsoProviders] = useState<ProviderConfig[]>([]);
-  const providerEcosystemId = inviteEcosystemId || signupForm.ecosystem_id || defaultEcosystemId;
   useEffect(() => {
     let cancelled = false;
-    if (!providerEcosystemId) {
-      setSsoProviders([]);
-      return;
-    }
-    fetchProviders(providerEcosystemId)
+    // An invitation names its network, so offer that network's partners.
+    // Otherwise offer them all: which network is listed first for sign-up has
+    // nothing to do with which partner someone already has an account with.
+    (inviteEcosystemId ? fetchProviders(inviteEcosystemId) : fetchAllProviders())
       .then((providers) => { if (!cancelled) setSsoProviders(providers); })
       .catch(() => {
         // No providers configured (or the endpoint is unreachable) is a normal
@@ -132,50 +129,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         if (!cancelled) setSsoProviders([]);
       });
     return () => { cancelled = true; };
-  }, [providerEcosystemId]);
+  }, [inviteEcosystemId]);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    const applyOverrides = async () => {
-      const nextEcosystems = await Promise.all(ecosystems.map(async (ecosystem) => {
-        let override: Partial<Ecosystem> | null = null;
-
-        try {
-          const raw = localStorage.getItem(`eco_override_${ecosystem.id}`);
-          if (raw) {
-            override = JSON.parse(raw) as Partial<Ecosystem>;
-          }
-        } catch {
-          // ignore malformed local overrides
-        }
-
-        if (!override && !isEmulatorMode) {
-          try {
-            override = await getDocument<Partial<Ecosystem>>('ecosystems', ecosystem.id);
-          } catch {
-            // ignore fetch failures
-          }
-        }
-
-        const displayName = override?.name?.trim() || ecosystem.name?.trim() || humanizeIdentifier(ecosystem.id);
-        return {
-          ...ecosystem,
-          ...override,
-          name: displayName,
-        };
-      }));
-
-      if (!cancelled) {
-        setDisplayEcosystems(nextEcosystems);
-      }
-    };
-
-    void applyOverrides();
-    return () => {
-      cancelled = true;
-    };
-  }, [ecosystems]);
+  const loadNetworks = useCallback(async () => {
+    setNetworksFailed(false);
+    try {
+      setNetworks(await fetchSignupNetworks());
+    } catch (err) {
+      console.error('Failed to load networks for sign-up', err);
+      setNetworksFailed(true);
+    }
+  }, []);
+  useEffect(() => { void loadNetworks(); }, [loadNetworks]);
 
   useEffect(() => {
     const prefillEmail = authUserEmail || inviteSummary?.email || '';
@@ -238,9 +203,16 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
     };
   }, [inviteToken]);
 
-  const ecosystemOptions = useMemo(() => displayEcosystems.map((ecosystem) => (
-    <option key={ecosystem.id} value={ecosystem.id}>{ecosystem.name}</option>
-  )), [displayEcosystems]);
+  const networkField = (
+    <NetworkField
+      networks={networks}
+      value={signupForm.ecosystem_id}
+      failed={networksFailed}
+      onChange={(id) => setSignupForm((current) => ({ ...current, ecosystem_id: id }))}
+      onRetry={() => void loadNetworks()}
+    />
+  );
+  const hasNetwork = !!(inviteEcosystemId || signupForm.ecosystem_id);
 
   const handleCreateEntrepreneurAccount = async () => {
     setIsSubmitting(true);
@@ -704,9 +676,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                         <input className="rounded border border-slate-300 px-3 py-2" placeholder="Last name" value={signupForm.last_name} onChange={(event) => setSignupForm({ ...signupForm, last_name: event.target.value })} />
                         <input className="rounded border border-slate-300 px-3 py-2 sm:col-span-2" placeholder="Email" value={signupForm.email} onChange={(event) => setSignupForm({ ...signupForm, email: event.target.value })} />
                         <input className="rounded border border-slate-300 px-3 py-2 sm:col-span-2" type="password" placeholder="Password" value={signupForm.password} onChange={(event) => setSignupForm({ ...signupForm, password: event.target.value })} />
-                        <select className="rounded border border-slate-300 px-3 py-2 sm:col-span-2" value={signupForm.ecosystem_id} onChange={(event) => setSignupForm({ ...signupForm, ecosystem_id: event.target.value })}>
-                          {ecosystemOptions}
-                        </select>
+                        {networkField}
                       </div>
                       {!showVentureFields ? (
                         <button
@@ -739,7 +709,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                           onChange={setAgreedToTerms}
                         />
                       </div>
-                      <button className="mt-3 rounded bg-slate-900 px-4 py-2 font-medium text-white disabled:opacity-50" onClick={handleCreateEntrepreneurAccount} disabled={isSubmitting || !agreedToTerms}>
+                      <button className="mt-3 rounded bg-slate-900 px-4 py-2 font-medium text-white disabled:opacity-50" onClick={handleCreateEntrepreneurAccount} disabled={isSubmitting || !agreedToTerms || !hasNetwork}>
                         Create entrepreneur account
                       </button>
                     </div>
@@ -770,14 +740,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                           <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Ecosystem</div>
                           <div className="mt-1">{inviteEcosystemName || effectiveEcosystemId}</div>
                         </div>
-                      ) : (
-                        <select className="rounded border border-slate-300 px-3 py-2 sm:col-span-2" value={signupForm.ecosystem_id} onChange={(event) => setSignupForm({ ...signupForm, ecosystem_id: event.target.value })}>
-                          {ecosystemOptions}
-                        </select>
-                      )}
+                      ) : networkField}
                     </div>
                     <div className="mt-4 flex flex-wrap gap-3">
-                      <button className="rounded bg-slate-900 px-4 py-2 font-medium text-white disabled:opacity-50" onClick={handleCompleteSelfSignup} disabled={isSubmitting}>
+                      <button className="rounded bg-slate-900 px-4 py-2 font-medium text-white disabled:opacity-50" onClick={handleCompleteSelfSignup} disabled={isSubmitting || !hasNetwork}>
                         {inviteToken ? 'Complete signup and accept invite' : 'Enter the Nexus'}
                       </button>
                       {inviteToken && (

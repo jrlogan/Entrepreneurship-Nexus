@@ -769,7 +769,6 @@ const App = () => {
         authUserEmail={session.authUser?.email}
         authUid={session.authUser?.uid}
         organizations={ALL_ORGANIZATIONS}
-        ecosystems={ALL_ECOSYSTEMS}
       />
     );
   }
