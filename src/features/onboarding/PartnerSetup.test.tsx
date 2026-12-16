@@ -46,3 +46,21 @@ it('lets a member connect only the summary feed', () => {
   expect(screen.queryByText(/server-side partner API key/)).toBeNull();
   expect(screen.getByText(/separate coaching key/)).toBeTruthy();
 });
+
+for (const partner of [false, true]) {
+  it(`starts the pilot in Nexus and respects a later CRM choice (referral partner: ${partner})`, () => {
+    const props = { scope: 'pilot-' + partner, startInNexus: true, partner, admin: true, openGuide: vi.fn(), navigate: vi.fn() };
+    const first = render(<PartnerSetup {...props} />);
+    expect(screen.getByRole('button', { name: /Use Nexus/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Open Referrals')).toBeTruthy();
+    expect(!!screen.queryByText(/empty until/)).toBe(partner);
+    expect(screen.queryByText(/integration guide/)).toBeNull();
+    expect(localStorage.getItem(props.scope)).toBeNull();
+    fireEvent.click(screen.getByText('Connect your CRM'));
+    first.unmount();
+    render(<PartnerSetup {...props} />);
+    expect(screen.getByRole('button', { name: /Connect your CRM/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(props.openGuide).not.toHaveBeenCalled();
+    expect(props.navigate).not.toHaveBeenCalled();
+  });
+}

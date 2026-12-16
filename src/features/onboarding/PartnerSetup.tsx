@@ -14,18 +14,23 @@ function read(key: string) {
 
 export function PartnerSetup({
   scope,
+  startInNexus = false,
   partner,
   admin,
   openGuide,
   navigate,
 }: {
   scope: string;
+  startInNexus?: boolean;
   partner: boolean;
   admin: boolean;
   openGuide: () => void;
   navigate?: (view: Destination) => void;
 }) {
-  const [path, select] = useState(() => paths.find((p) => p === read(scope)));
+  const [path, select] = useState(() => {
+    const saved = read(scope);
+    return paths.find((p) => p === saved) ?? (startInNexus ? paths[0] : undefined);
+  });
   const [temporary, setTemporary] = useState(false);
   const [done, setDone] = useState<Record<string, boolean>>(() => {
     try {
@@ -105,7 +110,9 @@ export function PartnerSetup({
         : 'Confirm who handles archive requests with your admin.',
     ]);
   const descriptions = [
-    'Start here without a developer. Work directly in Nexus.',
+    startInNexus
+      ? 'Recommended for the New Haven pilot. No developer or CRM setup required.'
+      : 'Start here without a developer. Work directly in Nexus.',
     'Have a developer add referral tools to your existing system.',
     partner
       ? 'Review incoming referrals in Nexus and track them in your CRM.'
@@ -140,6 +147,13 @@ export function PartnerSetup({
           <h3 className="font-semibold">
             {path} · {tasks.filter(([id]) => done[id]).length} of {tasks.length} complete
           </h3>
+          {startInNexus && path === paths[0] && (
+            <p className="my-2 rounded bg-emerald-50 p-3 text-sm text-emerald-950">
+              {partner
+                ? 'Open Referrals to check your inbox. It will be empty until a founder approves an introduction. Agree on who will respond and record the outcome.'
+                : 'Start in Referrals. Confirm the founder wants the introduction and check the partner’s services. Use the app when approval is required.'}
+            </p>
+          )}
           {hybrid && !partner && (
             <label className="my-2 block rounded bg-indigo-50 p-3 text-sm">
               <input

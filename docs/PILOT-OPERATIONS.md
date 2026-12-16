@@ -9,7 +9,7 @@ Use Partners as a platform administrator. The overview covers all networks. The 
 
 ## Joining
 
-The organization's authorized administrator opens Join Network and signs the current agreements for its tier. An existing active key resumes after all networks are current and pauses are cleared. A referral partner receives individual approved referrals. A member can participate more broadly subject to founder permissions. Keep requires_founder_approval true when correcting an organization's classification if the existing approval step must remain. The optional first-month checklist is local to the browser.
+The organization's authorized administrator opens **Setup & guides** and signs the current agreements for its tier. An existing active key resumes after all networks are current and pauses are cleared. A referral partner receives individual approved referrals. A member can participate more broadly subject to founder permissions. Keep requires_founder_approval true when correcting an organization's classification if the existing approval step must remain. New Haven starts with **Use Nexus**. Saved choices and checklist progress are local to each browser.
 
 ## Monitoring
 
