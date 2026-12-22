@@ -13,6 +13,7 @@
  */
 import {
   buildNetworkView,
+  type CrossNetworkData,
   type NetworkData,
   type NetworkView,
   type Viewer,
@@ -27,6 +28,7 @@ import type { ConsentPolicy } from '../domain/consent/types';
 import { callHttpFunction } from '../services/httpFunctionClient';
 import {
   ALL_ORGANIZATIONS,
+  MOCK_CONNECTED_NETWORKS,
   MOCK_CONSENT_POLICIES,
   MOCK_DIRECTORY_LISTINGS,
   MOCK_INTERACTIONS,
@@ -141,6 +143,30 @@ const toGrant = (policy: ConsentPolicy) => ({
   ecosystem_id: policy.ecosystemId || null,
 });
 
+/** `personId|ecosystemId` choices as the per-network lists the policy takes. */
+const byNetwork = (choices: Set<string>): Record<string, string[]> => {
+  const out: Record<string, string[]> = {};
+  choices.forEach((key) => {
+    const [personId, network] = key.split('|');
+    (out[network] ??= []).push(personId);
+  });
+  return out;
+};
+
+const localCrossNetworkData = (eco: string): CrossNetworkData => {
+  const signedOrgIds: Record<string, string[]> = {};
+  ALL_ORGANIZATIONS
+    .filter((o) => (o.roles || []).some((r) => ['eso', 'funder', 'resource'].includes(r)))
+    .forEach((o) => o.ecosystem_ids.forEach((network) => (signedOrgIds[network] ??= []).push(o.id)));
+  return {
+    interactions: MOCK_INTERACTIONS.filter((i) => i.ecosystem_id !== eco).map((i) => ({ ...i })),
+    participations: MOCK_SERVICES.filter((s) => s.ecosystem_id && s.ecosystem_id !== eco).map((s) => ({ ...s })),
+    connectedPersonIds: byNetwork(MOCK_CONNECTED_NETWORKS),
+    withdrawnPersonIds: byNetwork(MOCK_WITHDRAWN),
+    signedOrgIds,
+  };
+};
+
 export const buildLocalNetworkData = (eco: string): NetworkData => {
   const orgsInEco = ALL_ORGANIZATIONS.filter((o) => inEcosystem(o.ecosystem_ids, eco));
   const orgIdsInEco = new Set(orgsInEco.map((o) => o.id));
@@ -163,6 +189,7 @@ export const buildLocalNetworkData = (eco: string): NetworkData => {
     withdrawnPersonIds: Array.from(MOCK_WITHDRAWN).filter((k) => k.endsWith(`|${eco}`)).map((k) => k.split('|')[0]),
     // In the demo every support organization is a signed member.
     signedOrgIds: orgsInEco.filter((o) => (o.roles || []).some((r) => ['eso', 'funder', 'resource'].includes(r))).map((o) => o.id),
+    crossNetwork: localCrossNetworkData(eco),
   };
 };
 

@@ -83,6 +83,8 @@ export interface Organization {
    * functions/src/agreements/content.ts.
    */
   _compact_signed?: boolean;
+  /** For someone in several networks: those where this organization has signed. */
+  _signed_in?: string[];
   _membership_tier?: 'member' | 'referral_partner';
   requires_founder_approval?: boolean;
   membership_tier?: 'member' | 'referral_partner';

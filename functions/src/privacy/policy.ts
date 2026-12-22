@@ -22,7 +22,10 @@
  *       already work with them; name and venture only) — ON by default at
  *       consent time, so the network builds a list of people to connect;
  *     - another organization seeing the DETAILS of a first organization's
- *       records (program names, referral outcomes) — OFF by default.
+ *       records (program names, referral outcomes) — OFF by default;
+ *     - connecting this network with their others, so the fact of work
+ *       logged in one also shows in the other — OFF by default, and it
+ *       takes effect only between networks where they turned it on in both.
  *
  *   NEVER SHARED — stays with the organization that wrote it:
  *     - notes (interaction notes, referral intro/response notes);
@@ -115,6 +118,7 @@ export interface PolicyInteraction {
 
 export interface PolicyParticipation {
   id: string;
+  ecosystem_id?: string;
   provider_org_id: string;
   recipient_person_id?: string | null;
   recipient_org_id?: string | null;
@@ -138,7 +142,28 @@ export interface PolicyConsentGrant {
   ecosystem_id?: string | null;
 }
 
+/**
+ * Records filed under OTHER networks that might also show in this one. The
+ * caller supplies candidates; which of them show, to whom, and at what tier
+ * is decided here (see `crossNetworkRecords`).
+ */
+export interface CrossNetworkData {
+  interactions: PolicyInteraction[];
+  participations: PolicyParticipation[];
+  /** By network, this one included: founders who connected it with their others. */
+  connectedPersonIds: Record<string, string[]>;
+  /** By network: founders who left it. */
+  withdrawnPersonIds: Record<string, string[]>;
+  /** By network: support organizations that have signed its agreements. */
+  signedOrgIds: Record<string, string[]>;
+}
+
 export interface NetworkData {
+  /**
+   * Kept apart from the network's own records so that statistics, which
+   * count those, never count one meeting in two networks.
+   */
+  crossNetwork?: CrossNetworkData;
   people: PolicyPerson[];
   organizations: PolicyOrganization[];
   interactions: PolicyInteraction[];
@@ -233,7 +258,7 @@ const activeAffiliations = (person: PolicyPerson): PolicyAffiliation[] =>
   );
 
 /** The ventures a person founds, owns or works for (excluding support orgs). */
-const ventureOrgIdsFor = (person: PolicyPerson, orgsById: Map<string, PolicyOrganization>): string[] => {
+export const ventureOrgIdsFor = (person: PolicyPerson, orgsById: Map<string, PolicyOrganization>): string[] => {
   const ids = new Set<string>();
   if (person.organization_id) ids.add(person.organization_id);
   activeAffiliations(person).forEach((a) => ids.add(a.organization_id));
@@ -366,6 +391,67 @@ const hasDetailConsent = (
 };
 
 // ---------------------------------------------------------------------------
+// Between networks
+// ---------------------------------------------------------------------------
+
+/**
+ * The records from other networks that may show in `ecosystemId`.
+ *
+ *   own    — written by the viewer's organization, about someone who is also
+ *            in this network. Nothing is disclosed: they are its own records.
+ *   shared — the founder connected both networks, has left neither, and the
+ *            organization that wrote the record has signed in both. These
+ *            follow the same rules as this network's records, except that a
+ *            partner never gets more than the fact.
+ *
+ * Referrals do not cross: one names a second organization, which may not be
+ * in this network at all.
+ */
+const crossNetworkRecords = (
+  viewerOrgId: string,
+  ecosystemId: string,
+  data: NetworkData,
+  expand: (key: string) => string[],
+) => {
+  const cross = data.crossNetwork;
+  const known = new Set([...data.people.map((p) => personKey(p.id)), ...data.organizations.map((o) => orgKey(o.id))]);
+  const inList = (lists: Record<string, string[]> | undefined, network: string, id: string) =>
+    (lists?.[network] || []).includes(id);
+  const signedHere = (id: string) => (data.signedOrgIds || []).includes(id);
+
+  const connected = (subjects: string[], from: string) => {
+    const named = subjects.filter((key) => key.startsWith('p:'));
+    const founders = subjects.flatMap(expand).filter((key) => key.startsWith('p:')).map((key) => key.slice(2));
+    if (founders.some((id) => inList(cross?.withdrawnPersonIds, from, id) || (data.withdrawnPersonIds || []).includes(id))) return false;
+    const agreed = (id: string) =>
+      inList(cross?.connectedPersonIds, from, id) && inList(cross?.connectedPersonIds, ecosystemId, id);
+    // A record that names a person needs that person's choice, not a co-founder's.
+    return named.length ? named.every((key) => agreed(key.slice(2))) : founders.some(agreed);
+  };
+
+  const select = <T extends { ecosystem_id?: string }>(
+    records: T[],
+    authorOf: (record: T) => string,
+    subjectsOf: (record: T) => string[],
+  ) => {
+    const candidates = records.filter((r) =>
+      !!r.ecosystem_id && r.ecosystem_id !== ecosystemId && subjectsOf(r).some((key) => known.has(key)));
+    return {
+      own: candidates.filter((r) => authorOf(r) === viewerOrgId),
+      shared: candidates.filter((r) =>
+        signedHere(authorOf(r))
+        && inList(cross?.signedOrgIds, r.ecosystem_id as string, authorOf(r))
+        && connected(subjectsOf(r), r.ecosystem_id as string)),
+    };
+  };
+
+  return {
+    interactions: select(cross?.interactions || [], (i) => i.author_org_id, interactionSubjects),
+    participations: select(cross?.participations || [], (p) => p.provider_org_id, participationSubjects),
+  };
+};
+
+// ---------------------------------------------------------------------------
 // Field projection
 // ---------------------------------------------------------------------------
 
@@ -457,8 +543,18 @@ export const buildNetworkView = (viewer: Viewer, data: NetworkData): NetworkView
   // An organization that has not signed the network's agreements keeps full
   // access to its own records but sees nothing of its partners'.
   const hasSigned = viewer.orgHasSigned !== false;
+  // Founders read each of their networks in full, and operators run one
+  // network at a time, so only partner staff are given records from others.
+  const elsewhere = isStaff && data.crossNetwork
+    ? crossNetworkRecords(viewer.orgId as string, eco, data, expand)
+    : null;
+  // Work in a network the founder connected counts as working with them here.
   const worksWith = isStaff && hasSigned
-    ? computeWorksWith(viewer.orgId as string, data, { referralsOnly: isReferralPartner })
+    ? computeWorksWith(viewer.orgId as string, elsewhere ? {
+      ...data,
+      interactions: [...data.interactions, ...elsewhere.interactions.shared],
+      participations: [...data.participations, ...elsewhere.participations.shared],
+    } : data, { referralsOnly: isReferralPartner })
     : new Set<string>();
   // Email is shared only once the organization needs it: a referral it has
   // not yet accepted shows the person, not how to reach them.
@@ -525,6 +621,22 @@ export const buildNetworkView = (viewer: Viewer, data: NetworkData): NetworkView
     const tier = tierForOthersRecord(participationSubjects(p));
     if (!tier) continue;
     participations.push({ ...(tier === 'detail' ? detailParticipation(p) : factParticipation(p)), _access: tier });
+  }
+
+  // --- From the founder's other networks ----------------------------------
+  // `ecosystem_id` stays on each record: it is how the app labels where the
+  // record came from.
+  if (elsewhere) {
+    elsewhere.interactions.own.forEach((i) => interactions.push({ ...i, _access: 'full' }));
+    elsewhere.participations.own.forEach((p) => participations.push({ ...p, _access: 'full' }));
+    for (const i of elsewhere.interactions.shared) {
+      if (i.author_org_id === viewer.orgId || (i.visibility || 'network_shared') !== 'network_shared' || i.note_confidential) continue;
+      if (tierForOthersRecord(interactionSubjects(i))) interactions.push({ ...factInteraction(i), _access: 'fact' });
+    }
+    for (const p of elsewhere.participations.shared) {
+      if (p.provider_org_id === viewer.orgId) continue;
+      if (tierForOthersRecord(participationSubjects(p))) participations.push({ ...factParticipation(p), _access: 'fact' });
+    }
   }
 
   // --- Referrals ----------------------------------------------------------

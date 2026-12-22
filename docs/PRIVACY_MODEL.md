@@ -12,6 +12,7 @@ network agreements; entrepreneurs agree to it on the consent terms.
 | | Email — own submitted contacts or the named founder on an accepted or completed introduction. Activity logs, participation and outgoing referrals do not unlock email. See [outreach controls](OUTREACH.md). | The submitting or accepting partner |
 | **The entrepreneur's choice** | Listing in the network directory (name and venture only) — **on by default** when they consent, so the network builds a list of people to connect | Partners who do *not* already work with them |
 | | Details of another organization's records — program names, descriptions, referral outcomes — **off by default** | Partners who work with them, if the entrepreneur shares with all of them or with that partner |
+| | That work happened in another of their networks (who, what kind, when, which network) — **off by default**, and only between networks where they turned it on in both. See [Work across networks](#work-across-networks) | Partners who work with them in a connected network |
 | **Never shared** | Interaction notes; referral notes outside the two parties; each organization's internal record IDs (`external_refs`). Financial information is not collected at all | Only the organization that wrote them |
 
 ## Two ways to take part
@@ -63,6 +64,28 @@ untick is recorded as left. They can reopen the choice from their network choice
 Partners store a founder's answers and re-send them on every sync. Answers older than
 the founder's own latest choice in Nexus are ignored (`supersededByFounder`), so a
 sync cannot put back someone who left or re-list someone who opted out.
+
+### Work across networks
+
+Every activity, participation and referral is logged once and filed under one
+network. Two things show elsewhere (`crossNetworkRecords` in the policy):
+
+- **An organization's own activity and participation**, in every network it
+  belongs to, when the person or venture is in that network too. No choice is
+  needed: nothing is disclosed to anyone else.
+- **The fact of other partners' work**, when the founder turned on *Connect
+  this network with my other networks* in both networks
+  (`network_profiles.cross_network_ecosystems`), has left neither, and the
+  organization that did the work has signed in both. Only the fact crosses:
+  never notes, never program names, even where details are open. The
+  per-activity "let partners know" choice still applies. Between connected
+  networks, working with the founder in one counts as working with them in the
+  other; it does not unlock their email.
+
+Records keep the network they were filed under, and the app labels them with
+it. Referrals do not cross, because a referral names a second organization
+that may not be in the other network. Statistics count each record only in its
+own network. Leaving a network disconnects it.
 
 Operators (ecosystem managers, platform admins) see the facts across the
 network, to run it and produce statistics — never details or notes.

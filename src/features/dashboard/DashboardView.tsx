@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRepos, useViewer } from '../../data/AppDataContext';
 import { Card, DemoLink } from '../../shared/ui/Components';
+import { OriginNetwork } from '../../shared/ui/OriginNetwork';
 import type { Organization } from '../../domain/organizations/types';
 import type { Interaction } from '../../domain/interactions/types';
 import type { Referral } from '../../domain/referrals/types';
@@ -158,6 +159,7 @@ export const DashboardView = ({ ecosystem, onOpenReferrals }: { ecosystem: Ecosy
                                         <p className="text-xs text-gray-500 mt-1">
                                             {new Date(int.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                                             {!isOurs && ' · notes stay with the recording organization'}
+                                            {' '}<OriginNetwork record={int} />
                                         </p>
                                     </div>
                                 </div>

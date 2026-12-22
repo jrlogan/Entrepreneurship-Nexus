@@ -1,3 +1,4 @@
+import { signedInNetwork } from '../../domain/ecosystems/acrossNetworks';
 import { membershipTierOf } from '../../domain/agreements/types';
 import { approval } from '../referrals/PartnerTrust';
 import React from 'react';
@@ -11,7 +12,7 @@ const SUPPORT_ROLES = ['eso', 'funder', 'resource'];
  * that have signed the compact (members — they can coordinate about the
  * founder under the rules above) and the other resources merely listed
  * (nothing about the founder is shared with them). The signed flag comes
- * from the network view (`_compact_signed`), decided server-side.
+ * from the network view (`_compact_signed`), decided server-side per network.
  */
 export const NetworkPartnersCard = ({
   organizations,
@@ -25,7 +26,7 @@ export const NetworkPartnersCard = ({
   const supportOrgs = organizations.filter(
     (org) => org.ecosystem_ids.includes(ecosystemId) && (org.roles || []).some((r) => SUPPORT_ROLES.includes(r))
   );
-  const signedOf = (org: Organization) => (org as Organization & { _compact_signed?: boolean })._compact_signed;
+  const signedOf = (org: Organization) => signedInNetwork(org, ecosystemId);
   const isReferralPartner = (org: Organization) => membershipTierOf(org) === 'referral_partner';
   const byName = (a: Organization, b: Organization) => (a.name || a.id).localeCompare(b.name || b.id);
   const members = supportOrgs.filter((org) => signedOf(org) === true && !isReferralPartner(org)).sort(byName);
@@ -44,7 +45,7 @@ export const NetworkPartnersCard = ({
         <p className="mt-1 text-sm italic text-gray-500">No organization has signed the compact in this network yet.</p>
       ) : (
         <ul className="mt-2 space-y-2">
-          {members.map((org) => <OrgRow key={org.id} org={org} badge={<Badge color="green">Member</Badge>} />)}
+          {members.map((org) => <OrgRow key={org.id} org={org} signed badge={<Badge color="green">Member</Badge>} />)}
         </ul>
       )}
 
@@ -55,7 +56,7 @@ export const NetworkPartnersCard = ({
             Organizations members can refer you to — only with your agreement. They see nothing about you until then, and never anything else.
           </p>
           <ul className="mt-2 space-y-2">
-            {referralPartners.map((org) => <OrgRow key={org.id} org={org} badge={<Badge color="purple">Referral partner</Badge>} />)}
+            {referralPartners.map((org) => <OrgRow key={org.id} org={org} signed badge={<Badge color="purple">Referral partner</Badge>} />)}
           </ul>
         </>
       )}
@@ -72,13 +73,13 @@ export const NetworkPartnersCard = ({
   );
 };
 
-const OrgRow = ({ org, badge }: { org: Organization; badge: React.ReactNode }) => (
+const OrgRow = ({ org, badge, signed = false }: { org: Organization; badge: React.ReactNode; signed?: boolean }) => (
   <li className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
     <div className="flex min-w-0 items-center gap-3">
       <CompanyLogo src={org.logo_url} name={org.name} size="sm" />
       <div className="min-w-0">
         <div className="truncate text-sm font-medium text-gray-900">{org.name}</div>
-        {org._compact_signed && approval(org) && <div className="text-xs text-purple-800">Founder approval required</div>}
+        {signed && approval(org) && <div className="text-xs text-purple-800">Founder approval required</div>}
         {org.description && <div className="truncate text-xs text-gray-500">{org.description}</div>}
       </div>
     </div>

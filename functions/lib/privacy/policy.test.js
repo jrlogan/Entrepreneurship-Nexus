@@ -418,3 +418,106 @@ const find = (list, id) => list.find((x) => x.id === id);
         strict_1.default.equal(find(view.people, 'person_sam').email, undefined);
     });
 });
+/**
+ * MakeHaven logged a meeting and a program with Grace in the makers network
+ * (OTHER). The viewer is looking at ECO, where IP Factory works with her too.
+ */
+(0, node_test_1.describe)('work logged in another network', () => {
+    const OTHER = 'eco_makers';
+    const setup = (change = () => undefined) => {
+        const data = baseData();
+        data.interactions = [{
+                id: 'int_ipf', organization_id: 'org_grace_co', author_org_id: 'org_ipf', ecosystem_id: ECO,
+                type: 'call', date: '2026-09-01', visibility: 'network_shared', note_confidential: false, notes: 'IPF note',
+            }];
+        data.participations = [];
+        data.referrals = [];
+        data.people[0].external_refs = [];
+        data.organizations.forEach((o) => { o.external_refs = []; });
+        data.signedOrgIds = ['org_mh', 'org_ipf', 'org_ef'];
+        data.crossNetwork = {
+            interactions: [
+                { id: 'x_shared', organization_id: 'org_grace_co', author_org_id: 'org_mh', ecosystem_id: OTHER, type: 'meeting', date: '2026-09-05', visibility: 'network_shared', note_confidential: false, notes: 'Secret prototype' },
+                { id: 'x_private', organization_id: 'org_grace_co', author_org_id: 'org_mh', ecosystem_id: OTHER, type: 'call', date: '2026-09-06', visibility: 'eso_private', note_confidential: true, notes: 'Private' },
+            ],
+            participations: [
+                { id: 'x_part', provider_org_id: 'org_mh', recipient_person_id: 'person_grace', ecosystem_id: OTHER, name: 'Tool residency', participation_type: 'program', status: 'active', start_date: '2026-06-01' },
+            ],
+            connectedPersonIds: { [ECO]: ['person_grace'], [OTHER]: ['person_grace'] },
+            withdrawnPersonIds: {},
+            signedOrgIds: { [OTHER]: ['org_mh'] },
+        };
+        change(data);
+        return data;
+    };
+    const seenBy = (org, person, data) => {
+        const view = (0, policy_1.buildNetworkView)(staff(org, person), data);
+        return [...view.interactions, ...view.participations].map((r) => r.id).filter((id) => id.startsWith('x_')).sort();
+    };
+    (0, node_test_1.it)('a partner who works with the founder here sees the fact, and where it came from', () => {
+        const data = setup();
+        data.detailSharingPersonIds = ['person_grace'];
+        const view = (0, policy_1.buildNetworkView)(staff('org_ipf', 'staff_ipf'), data);
+        const i = find(view.interactions, 'x_shared');
+        strict_1.default.equal(i._access, 'fact');
+        strict_1.default.equal(i.notes, '');
+        strict_1.default.equal(i.ecosystem_id, OTHER);
+        // Details stay behind even when this network's details are open.
+        const p = find(view.participations, 'x_part');
+        strict_1.default.equal(p._access, 'fact');
+        strict_1.default.equal(p.name, '');
+        strict_1.default.equal(find(view.interactions, 'x_private'), undefined);
+    });
+    (0, node_test_1.it)('a partner who does not work with the founder sees nothing', () => {
+        strict_1.default.deepEqual(seenBy('org_ef', 'staff_ef', setup()), []);
+    });
+    const partnerSeesNothing = [
+        ['the founder did not connect this network', (d) => { d.crossNetwork.connectedPersonIds[ECO] = []; }],
+        ['the founder did not connect the other network', (d) => { d.crossNetwork.connectedPersonIds[OTHER] = []; }],
+        ['the founder left this network', (d) => { d.withdrawnPersonIds = ['person_grace']; }],
+        ['the founder left the other network', (d) => { d.crossNetwork.withdrawnPersonIds[OTHER] = ['person_grace']; }],
+        ['the author has not signed here', (d) => { d.signedOrgIds = ['org_ipf']; }],
+        ['the author has not signed there', (d) => { d.crossNetwork.signedOrgIds[OTHER] = []; }],
+    ];
+    for (const [when, change] of partnerSeesNothing) {
+        (0, node_test_1.it)(`stays put when ${when}`, () => {
+            strict_1.default.deepEqual(seenBy('org_ipf', 'staff_ipf', setup(change)), []);
+        });
+    }
+    (0, node_test_1.it)('needs the choice of the person a record names, not a co-founder’s', () => {
+        const data = setup((d) => {
+            d.people.push({ id: 'person_co', first_name: 'Co', system_role: 'entrepreneur', organization_id: 'org_grace_co' });
+            d.crossNetwork.interactions[0].subject_person_id = 'person_co';
+        });
+        strict_1.default.ok(!seenBy('org_ipf', 'staff_ipf', data).includes('x_shared'));
+    });
+    (0, node_test_1.it)('an organization sees its own work in full without anyone’s choice, and learns nothing else from it', () => {
+        const data = setup((d) => { d.crossNetwork.connectedPersonIds = {}; });
+        const view = (0, policy_1.buildNetworkView)(staff('org_mh', 'staff_mh'), data);
+        strict_1.default.equal(find(view.interactions, 'x_shared').notes, 'Secret prototype');
+        strict_1.default.equal(find(view.interactions, 'x_private')._access, 'full');
+        strict_1.default.equal(find(view.interactions, 'int_ipf'), undefined);
+        strict_1.default.equal(find(view.people, 'person_grace'), undefined);
+    });
+    (0, node_test_1.it)('its own work counts as working with the founder here once she connects the networks, without her email', () => {
+        const view = (0, policy_1.buildNetworkView)(staff('org_mh', 'staff_mh'), setup());
+        strict_1.default.equal(find(view.interactions, 'int_ipf')._access, 'fact');
+        strict_1.default.equal(find(view.people, 'person_grace')._visibility, 'works_with');
+        strict_1.default.equal(find(view.people, 'person_grace').email, undefined);
+    });
+    (0, node_test_1.it)('leaves out records about people who are not in this network', () => {
+        const data = setup((d) => {
+            d.crossNetwork.interactions.push({ id: 'x_stranger', organization_id: 'org_elsewhere', author_org_id: 'org_mh', ecosystem_id: OTHER, visibility: 'network_shared' });
+        });
+        strict_1.default.ok(!seenBy('org_mh', 'staff_mh', data).includes('x_stranger'));
+    });
+    (0, node_test_1.it)('gives operators and founders nothing extra', () => {
+        for (const viewer of [
+            { personId: 'op', orgId: null, role: 'ecosystem_manager', ecosystemId: ECO },
+            { personId: 'person_grace', orgId: 'org_grace_co', role: 'entrepreneur', ecosystemId: ECO },
+        ]) {
+            const view = (0, policy_1.buildNetworkView)(viewer, setup());
+            strict_1.default.deepEqual([...view.interactions, ...view.participations].filter((r) => r.id.startsWith('x_')), []);
+        }
+    });
+});

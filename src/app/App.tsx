@@ -78,6 +78,7 @@ import { CONFIG } from './config';
 import { useAuthContext } from './AuthProvider';
 import type { InviteSummary } from '../domain/auth/invites';
 import { resolveSessionPerson } from '../domain/auth/resolveSessionPerson';
+import { mergeOrganizationsAcrossNetworks } from '../domain/ecosystems/acrossNetworks';
 import { networkToShow } from '../domain/ecosystems/networkToShow';
 import { getActiveOrganizationAffiliations } from '../domain/people/affiliations';
 import { isFirebaseEnabled } from '../services/firebaseApp';
@@ -541,9 +542,16 @@ const App = () => {
     setOrganizations([]);
     setLoadingOrganizations(!!viewerContext);
     if (viewerContext) {
-      fetchAcrossViewerNetworks((ecosystemId) =>
-        repos.organizations.getAll({ ...viewerContext, ecosystemId }, ecosystemId)
-      )
+      // Not fetchAcrossViewerNetworks: the same organization comes back from
+      // several networks, with a different membership status in each.
+      Promise.all((isEntrepreneurViewer ? viewerEcosystemIds : [currentEcosystemId]).map(async (ecosystemId) => ({
+        ecosystemId,
+        organizations: await repos.organizations.getAll({ ...viewerContext, ecosystemId }, ecosystemId).catch((error) => {
+          console.error('Failed to load organizations', ecosystemId, error);
+          return [];
+        }),
+      })))
+        .then(mergeOrganizationsAcrossNetworks)
         .then(rows => { if (!cancelled) setOrganizations(rows); })
         .catch(() => { if (!cancelled) setOrganizations([]); })
         .finally(() => { if (!cancelled) setLoadingOrganizations(false); });
@@ -556,7 +564,7 @@ const App = () => {
       }
     }
     return () => { cancelled = true; };
-  }, [repos, viewerContext, currentEcosystemId, dataVersion, currentRole]);
+  }, [repos, viewerContext, currentEcosystemId, dataVersion, currentRole, isEntrepreneurViewer, viewerEcosystemIds]);
 
   useEffect(() => {
     if (viewerContext) {

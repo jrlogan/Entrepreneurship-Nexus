@@ -84,7 +84,8 @@ async function coachingAction(db, uid, b) {
         permitted(viewer?.orgId === org);
         // A platform operator's broader directory access isn't permission to
         // put another agency's clients into their home coaching system.
-        const people = (0, policy_1.buildNetworkView)({ ...viewer, role: 'eso_coach', orgHasSigned: true, orgTier: 'member' }, await (0, networkView_1.loadNetworkData)(db, eco)).people;
+        const asCoach = { ...viewer, role: 'eso_coach', orgHasSigned: true, orgTier: 'member' };
+        const people = (0, policy_1.buildNetworkView)(asCoach, await (0, networkView_1.loadViewData)(db, asCoach)).people;
         const person = people.find((p) => p.id === b.person_id);
         permitted(person);
         personName = name(person);

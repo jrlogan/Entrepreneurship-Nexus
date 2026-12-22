@@ -114,7 +114,7 @@ export const LogInteractionModal = ({ isOpen, onClose, onComplete, organizations
                     />
                     <span>
                         <span className="font-medium text-gray-900">Let partners who work with this venture know this happened</span>
-                        <span className="block text-gray-600">They see your organization, the type of activity, and the date — so they can coordinate rather than duplicate. Nothing else.</span>
+                        <span className="block text-gray-600">They see your organization, the type of activity, and the date — so they can coordinate rather than duplicate. Nothing else. If the founder connected their networks, this includes partners in those networks. Log it once.</span>
                     </span>
                 </label>
 

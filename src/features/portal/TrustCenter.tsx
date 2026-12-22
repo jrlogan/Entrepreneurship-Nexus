@@ -13,26 +13,53 @@ interface Trust {
   history: { org: string; at: number; via: string }[];
 }
 
-export function TrustCenter({ organizations, ecosystem }: { organizations: Organization[]; ecosystem: string }) {
-  const [state, setState] = useState<Trust>();
+type Network = { id: string; name: string };
+
+/** Introductions and contact history from every network the founder is in. */
+export function TrustCenter({ organizations, networks }: { organizations: Organization[]; networks: Network[] }) {
+  const [byNetwork, setByNetwork] = useState<Record<string, Trust>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const partners = organizations.filter(o => o.roles?.includes('eso') && o.ecosystem_ids?.includes(ecosystem));
+  const networkIds = networks.map(n => n.id).join('|');
+  const networkOf = (o: Organization) => networks.find(n => o.ecosystem_ids?.includes(n.id));
+  const partners = organizations.filter(o => o.roles?.includes('eso') && networkOf(o));
+  const loaded = networks.filter(n => byNetwork[n.id]);
+  const from = <T,>(pick: (t: Trust) => T[]) =>
+    loaded.flatMap(n => pick(byNetwork[n.id]).map(row => ({ ...row, network: n })));
+  // Verification and blocks belong to the person, so any network's answer has them.
+  const state = loaded.length ? {
+    verified: loaded.every(n => byNetwork[n.id].verified),
+    blocked: byNetwork[loaded[0].id].blocked,
+    requests: from(t => t.requests),
+    history: from(t => t.history).sort((a, b) => b.at - a.at),
+  } : undefined;
+  const label = (n: Network) => networks.length > 1 && <span className="text-gray-600"> · {n.name}</span>;
   const demo = CONFIG.IS_DEMO_MODE || !isFirebaseEnabled();
-  async function update(action?: string, id?: string) {
+  const load = (ecosystem: string, action?: string, id?: string) =>
+    callHttpFunction<object, Trust>('trustCenter', { ecosystem_id: ecosystem, action, id });
+  async function update(action?: string, id?: string, network?: Network) {
     setBusy(true);
     setError('');
     setMessage('');
     try {
-      setState(await callHttpFunction<object, Trust>('trustCenter', { ecosystem_id: ecosystem, action, id }));
+      if (action && network) {
+        const next = await load(network.id, action, id);
+        setByNetwork(prev => Object.fromEntries(Object.entries({ ...prev, [network.id]: next })
+          .map(([key, trust]) => [key, { ...trust, blocked: next.blocked }])));
+      } else {
+        const results = await Promise.allSettled(networks.map(n => load(n.id)));
+        setByNetwork(Object.fromEntries(results.flatMap((r, i) => r.status === 'fulfilled' ? [[networks[i].id, r.value]] : [])));
+        const failed = networks.filter((_, i) => results[i].status === 'rejected');
+        if (failed.length) setError(`Could not load ${networks.length > 1 ? failed.map(n => n.name).join(' and ') : 'your choices'}. Try refreshing.`);
+      }
       if (action) setMessage(({ block: 'Partner blocked.', restore: 'Partner unblocked.', report: 'Partner blocked and reported.',
         approve: 'Introduction approved.', decline: 'Introduction declined.' } as Record<string, string>)[action]);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load your choices. Try refreshing.');
     } finally { setBusy(false); }
   }
-  useEffect(() => { if (!demo) void update(); }, [ecosystem, demo]);
+  useEffect(() => { if (!demo) void update(); }, [networkIds, demo]);
   async function verify() {
     const user = getFirebaseAuth()?.currentUser;
     if (!user || user.emailVerified) {
@@ -59,13 +86,13 @@ export function TrustCenter({ organizations, ecosystem }: { organizations: Organ
           <button disabled={busy} className={button} onClick={() => update()}>{busy ? 'Updating…' : 'Refresh'}</button>
         </div>
         {pending.map(r => <div key={r.id} className="space-y-2 rounded-lg bg-indigo-50 p-4 text-sm">
-          <strong>Allow an introduction to {r.recipient}?</strong>
+          <strong>Allow an introduction to {r.recipient}?</strong>{label(r.network)}
           <p>They’ll receive your name, venture and this note. They can receive contact details after accepting. Marketing is prohibited.</p>
           <blockquote className="whitespace-pre-wrap break-words border-l-2 border-indigo-300 pl-3">{r.notes || 'No note supplied'}</blockquote>
           <p>Expires {new Date(r.expires!).toLocaleDateString()}</p>
           <div className="flex gap-2">
-            <button disabled={busy} className="rounded bg-indigo-700 px-3 py-2 text-white" onClick={() => update('approve', r.id)}>Allow once</button>
-            <button disabled={busy} className={button} onClick={() => update('decline', r.id)}>Decline</button>
+            <button disabled={busy} className="rounded bg-indigo-700 px-3 py-2 text-white" onClick={() => update('approve', r.id, r.network)}>Allow once</button>
+            <button disabled={busy} className={button} onClick={() => update('decline', r.id, r.network)}>Decline</button>
           </div>
         </div>)}
         {state && !state.verified && <div className="space-y-2">
@@ -77,8 +104,8 @@ export function TrustCenter({ organizations, ecosystem }: { organizations: Organ
             <summary className="cursor-pointer font-medium">Introduction decisions and contact history</summary>
             <p className="my-2 text-sm text-gray-600">The last 30 days show when Nexus supplied your contact details through partner views or API requests. Repeated requests are grouped by partner and UTC day.</p>
             {!state.history.length && <p className="text-sm">No recorded disclosures.</p>}
-            {state.history.map(h => <p key={h.org + h.at} className="py-1 text-sm">{partners.find(o => o.id === h.org)?.name || h.org} · {h.via} · {new Date(h.at).toLocaleDateString()}</p>)}
-            {state.requests.filter(r => r.status !== 'awaiting_founder').map(r => <p key={r.id} className="py-1 text-sm">{r.recipient} · Introduction {r.status}</p>)}
+            {state.history.map(h => <p key={h.network.id + h.org + h.at} className="py-1 text-sm">{partners.find(o => o.id === h.org)?.name || h.org} · {h.via} · {new Date(h.at).toLocaleDateString()}{label(h.network)}</p>)}
+            {state.requests.filter(r => r.status !== 'awaiting_founder').map(r => <p key={r.id} className="py-1 text-sm">{r.recipient} · Introduction {r.status}{label(r.network)}</p>)}
           </details>
           <details>
             <summary className="cursor-pointer font-medium">Partner controls · {partners.filter(p => state.blocked.includes(p.id)).length} blocked</summary>
@@ -88,8 +115,8 @@ export function TrustCenter({ organizations, ecosystem }: { organizations: Organ
               const blocked = state.blocked.includes(p.id);
               return <div key={p.id} className="flex flex-wrap items-center gap-2 border-t py-2">
                 <span className="mr-auto text-sm">{p.name}</span>
-                <button disabled={busy || !state.verified} className={button} onClick={() => update(blocked ? 'restore' : 'block', p.id)}>{blocked ? 'Unblock' : 'Block'}</button>
-                <button disabled={busy || !state.verified} className={button} onClick={() => update('report', p.id)}>Report and block</button>
+                <button disabled={busy || !state.verified} className={button} onClick={() => update(blocked ? 'restore' : 'block', p.id, networkOf(p))}>{blocked ? 'Unblock' : 'Block'}</button>
+                <button disabled={busy || !state.verified} className={button} onClick={() => update('report', p.id, networkOf(p))}>Report and block</button>
               </div>;
             })}
           </details>

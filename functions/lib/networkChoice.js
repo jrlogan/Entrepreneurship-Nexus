@@ -146,6 +146,7 @@ const leaveNetwork = async (db, uid, ecosystemId) => {
         terms_accepted_ecosystems: firestore_1.FieldValue.arrayRemove(ecosystemId),
         directory_listed_ecosystems: firestore_1.FieldValue.arrayRemove(ecosystemId),
         detail_sharing_ecosystems: firestore_1.FieldValue.arrayRemove(ecosystemId),
+        cross_network_ecosystems: firestore_1.FieldValue.arrayRemove(ecosystemId),
         withdrawn_ecosystems: firestore_1.FieldValue.arrayUnion(ecosystemId),
         choices_updated_at: { [ecosystemId]: now },
         consent_updated_at: now,

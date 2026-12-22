@@ -1,13 +1,14 @@
 import React from 'react';
 import { CONFIG } from '../../app/config';
 import { membershipTierOf } from '../../domain/agreements/types';
+import { signedInNetwork } from '../../domain/ecosystems/acrossNetworks';
 import type { Organization } from '../../domain/types';
 import { ENUMS } from '../../domain/standards/enums';
 
 export const eligible = (o: Organization, eco?: string) =>
   o.id !== 'org_nexus_admin' && o.roles?.includes('eso') && (!o.status || o.status === 'active') &&
   (!eco || o.ecosystem_ids?.includes(eco)) &&
-  (o._compact_signed === true || (CONFIG.IS_DEMO_MODE && o._compact_signed === undefined));
+  (signedInNetwork(o, eco) === true || (CONFIG.IS_DEMO_MODE && o._compact_signed === undefined));
 
 export const approval = (o: Organization) =>
   membershipTierOf(o) === 'referral_partner' || o.tax_status === 'for_profit' || o.requires_founder_approval === true;

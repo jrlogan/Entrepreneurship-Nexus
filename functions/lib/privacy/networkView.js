@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getNetworkStats = exports.getNetworkView = exports.loadNetworkData = exports.resolveViewer = void 0;
+exports.getNetworkStats = exports.getNetworkView = exports.loadViewData = exports.loadCrossNetworkData = exports.loadNetworkData = exports.resolveViewer = void 0;
 const pilotAccess_1 = require("../pilotAccess");
 const trust_1 = require("../trust");
 const outreach_1 = require("../outreach");
@@ -165,6 +165,82 @@ const loadNetworkData = async (db, ecosystemId) => {
     };
 };
 exports.loadNetworkData = loadNetworkData;
+const chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+/**
+ * Candidates from other networks for a staff viewer: their organization's own
+ * records, and records about founders who connected this network with others.
+ * The policy decides which of them show (`crossNetworkRecords`).
+ */
+const loadCrossNetworkData = async (db, viewer, data) => {
+    const eco = viewer.ecosystemId;
+    if (!viewer.orgId || !(0, policy_1.isStaffRole)(viewer.role))
+        return undefined;
+    const connectedHere = docs(await db.collection('network_profiles')
+        .where('cross_network_ecosystems', 'array-contains', eco).get());
+    const listOf = (value) => Array.isArray(value) ? value.filter((v) => typeof v === 'string' && !!v) : [];
+    const connectedPersonIds = {};
+    const withdrawnPersonIds = {};
+    const add = (map, network, id) => { (map[network] ??= []).push(id); };
+    connectedHere.forEach((profile) => listOf(profile.cross_network_ecosystems).forEach((network) => add(connectedPersonIds, network, profile.person_id || profile.id)));
+    // Only founders who connected this network with at least one other.
+    const founderIds = new Set(connectedHere
+        .filter((profile) => listOf(profile.cross_network_ecosystems).some((network) => network !== eco))
+        .map((profile) => String(profile.person_id || profile.id)));
+    const founders = data.people.filter((p) => founderIds.has(p.id));
+    const orgsById = new Map(data.organizations.map((o) => [o.id, o]));
+    const ventureIds = [...new Set(founders.flatMap((p) => (0, policy_1.ventureOrgIdsFor)(p, orgsById)))];
+    // Someone else at the same venture may have left one of the networks.
+    const ventures = new Set(ventureIds);
+    const teamIds = data.people
+        .filter((p) => founderIds.has(p.id) || (0, policy_1.ventureOrgIdsFor)(p, orgsById).some((id) => ventures.has(id)))
+        .map((p) => p.id);
+    const personIds = founders.map((p) => p.id);
+    const about = (collection, field, ids) => chunks(ids, 30).map((part) => db.collection(collection).where(field, 'in', part).get());
+    const by = (collection, field) => [db.collection(collection).where(field, '==', viewer.orgId).get()];
+    const load = async (queries) => unionById(...(await Promise.all(queries)).map(docs)).filter((r) => r.ecosystem_id && r.ecosystem_id !== eco);
+    const [interactions, participations, team] = await Promise.all([
+        load([
+            ...by('interactions', 'author_org_id'),
+            ...about('interactions', 'organization_id', ventureIds),
+            ...about('interactions', 'subject_person_id', personIds),
+        ]),
+        load([
+            ...by('participations', 'provider_org_id'),
+            ...about('participations', 'recipient_org_id', ventureIds),
+            ...about('participations', 'recipient_person_id', personIds),
+        ]),
+        teamIds.length ? db.getAll(...teamIds.map((id) => db.collection('network_profiles').doc(id))) : Promise.resolve([]),
+    ]);
+    team.forEach((doc) => listOf(doc.get('withdrawn_ecosystems')).forEach((network) => add(withdrawnPersonIds, network, doc.id)));
+    // Did each author sign in the network its record is filed under? Only
+    // networks a founder connected matter; own records need no signature.
+    const signedHere = new Set(data.signedOrgIds || []);
+    const pairs = new Map();
+    [...interactions.map((i) => [i.ecosystem_id, i.author_org_id]), ...participations.map((p) => [p.ecosystem_id, p.provider_org_id])]
+        .forEach(([network, orgId]) => {
+        if (connectedPersonIds[network] && signedHere.has(orgId))
+            pairs.set(network + '|' + orgId, [network, orgId]);
+    });
+    const signedOrgIds = {};
+    await Promise.all([...pairs.values()].map(async ([network, orgId]) => {
+        if ((await (0, orgSignatures_1.getOrgSignatureStatus)(db, orgId, network)).signed)
+            add(signedOrgIds, network, orgId);
+    }));
+    return {
+        interactions: interactions,
+        participations: participations,
+        connectedPersonIds,
+        withdrawnPersonIds,
+        signedOrgIds,
+    };
+};
+exports.loadCrossNetworkData = loadCrossNetworkData;
+/** One network's data as `viewer` needs it, with candidates from other networks. */
+const loadViewData = async (db, viewer) => {
+    const data = await (0, exports.loadNetworkData)(db, viewer.ecosystemId);
+    return { ...data, crossNetwork: await (0, exports.loadCrossNetworkData)(db, viewer, data) };
+};
+exports.loadViewData = loadViewData;
 exports.getNetworkView = (0, https_1.onRequest)({ invoker: 'public' }, async (req, res) => {
     setCors(res);
     if (req.method === 'OPTIONS') {
@@ -199,7 +275,7 @@ exports.getNetworkView = (0, https_1.onRequest)({ invoker: 'public' }, async (re
         res.status(403).json({ error: 'You are not a member of this network' });
         return;
     }
-    const data = await (0, exports.loadNetworkData)(db, ecosystemId);
+    const data = await (0, exports.loadViewData)(db, viewer);
     const view = (0, policy_1.buildNetworkView)(viewer, data);
     // Contact fields supplied on the formal introduction stay off the
     // shared referral document, including its notes and webhook payloads.
