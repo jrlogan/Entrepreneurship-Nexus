@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { validId, eligiblePartner } from './partnerRouting';
 import { hash } from './trust';
-import { loadNetworkData, resolveViewer } from './privacy/networkView';
+import { loadViewData, resolveViewer } from './privacy/networkView';
 import { buildNetworkView } from './privacy/policy';
 import { integrationBlock } from './pilotAccess';
 
@@ -94,10 +94,8 @@ export async function coachingAction(db: DB, uid: string, b: Row) {
     permitted(viewer?.orgId === org);
     // A platform operator's broader directory access isn't permission to
     // put another agency's clients into their home coaching system.
-    const people = buildNetworkView(
-      { ...viewer, role: 'eso_coach', orgHasSigned: true, orgTier: 'member' },
-      await loadNetworkData(db, eco),
-    ).people;
+    const asCoach = { ...viewer, role: 'eso_coach' as const, orgHasSigned: true, orgTier: 'member' as const };
+    const people = buildNetworkView(asCoach, await loadViewData(db, asCoach)).people;
     const person = people.find((p) => p.id === b.person_id);
     permitted(person);
     personName = name(person);

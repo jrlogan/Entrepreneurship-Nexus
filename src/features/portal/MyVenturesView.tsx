@@ -5,6 +5,9 @@ import { Person, Organization, Interaction, Referral, Service, Ecosystem } from 
 import { Card, Badge, Avatar, CompanyLogo, DemoLink, Modal } from '../../shared/ui/Components';
 import { useEcosystems, useRepos, useViewer } from '../../data/AppDataContext';
 import { ecosystemName, findEcosystem } from '../../domain/ecosystems/lookup';
+import { networkForIntroduction } from '../../domain/ecosystems/acrossNetworks';
+import { eligible } from '../referrals/PartnerTrust';
+import { OriginNetwork } from '../../shared/ui/OriginNetwork';
 import { EditOrgModal } from '../directory/OrgModals';
 import { SharingControls } from './SharingControls';
 import { NetworkChoicesCard } from './NetworkChoicesCard';
@@ -65,9 +68,8 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
     // Get ecosystem config
     const ecosystem = currentEcosystem || findEcosystem(ecosystems, viewer.ecosystemId);
 
-    // The networks this founder belongs to. Their activity is shown across all
-    // of them, so the only place the network still matters to them is the
-    // sharing panel — which gets this list to scope its own settings.
+    // The networks this founder belongs to. Activity, partners and
+    // introductions are shown across all of them, labeled where it matters.
     const myNetworks = useMemo(() => {
         const ids = (person.memberships || []).map(m => m.ecosystem_id).filter(Boolean);
         if (!ids.includes(viewer.ecosystemId)) ids.push(viewer.ecosystemId);
@@ -158,7 +160,7 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
         return organizations
             .filter((org) =>
                 org.id !== myOrg?.id &&
-                org.ecosystem_ids.includes(viewer.ecosystemId) &&
+                myNetworks.some((network) => org.ecosystem_ids.includes(network.id)) &&
                 org.roles.includes('eso')
             )
             .filter((org) => {
@@ -176,7 +178,9 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
                 const rightManaged = myOrg?.managed_by_ids?.includes(right.id) ? 1 : 0;
                 return rightManaged - leftManaged || (left.name || left.id).localeCompare(right.name || right.id);
             });
-    }, [organizations, myOrg, supportNeedFilter, supportSearchTerm, viewer.ecosystemId]);
+    }, [organizations, myOrg, supportNeedFilter, supportSearchTerm, myNetworks]);
+    const introductionNetwork = (org: Organization) => myOrg
+        && networkForIntroduction(myNetworks, myOrg, (id) => eligible(org, id), viewer.ecosystemId);
     const incomingAccessRequests = referrals.filter(r => 
         r.receiving_org_id === myOrg?.id && 
         r.status === 'pending' && 
@@ -238,7 +242,7 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
     const doGrantAccess = async (ref: Referral) => {
         if (!myOrg) return;
         await repos.referrals.accept(ref.id, "Access Granted via Portal");
-        await repos.consent.grantAccess(myOrg.id, ref.referring_org_id, 'read', viewer.personId);
+        await repos.consent.grantAccess(myOrg.id, ref.referring_org_id, 'read', viewer.personId, { ecosystemId: ref.ecosystem_id });
         setConfirmingRefId(null);
         setConfirmAction(null);
         onRefresh?.();
@@ -258,14 +262,16 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
     };
 
     const handleRequestSupport = async () => {
-        if (!myOrg || !selectedSupportOrgId || !supportRequestNotes.trim()) {
+        const recipient = organizations.find((org) => org.id === selectedSupportOrgId);
+        const network = recipient && introductionNetwork(recipient);
+        if (!myOrg || !network || !supportRequestNotes.trim()) {
             return;
         }
         setIsSubmittingSupportRequest(true);
         try {
             await repos.referrals.add({
                 id: `ref_${Date.now()}`,
-                ecosystem_id: viewer.ecosystemId,
+                ecosystem_id: network.id,
                 referring_org_id: myOrg.id,
                 receiving_org_id: selectedSupportOrgId,
                 subject_person_id: person.id,
@@ -377,7 +383,7 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
                  <Avatar src={person.avatar_url} name={person.first_name} size="lg" className="border-4 border-indigo-800" enlargeable />
             </div>
             
-            <TrustCenter key={person.id + viewer.ecosystemId} ecosystem={viewer.ecosystemId} organizations={organizations} />
+            <TrustCenter key={person.id} networks={myNetworks} organizations={organizations} />
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 
                 {/* Main Column */}
@@ -519,7 +525,9 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
 
                     <NetworkChoicesCard networks={myNetworks} onChange={onRefresh} onChooseNetworks={onChooseNetworks} />
 
-                    <NetworkPartnersCard organizations={organizations} ecosystemId={viewer.ecosystemId} networkName={currentEcosystem?.name} />
+                    {myNetworks.map((network) => (
+                        <NetworkPartnersCard key={network.id} organizations={organizations} ecosystemId={network.id} networkName={network.name} />
+                    ))}
 
                     {myOrg && (
                         <SharingControls
@@ -875,7 +883,7 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
                                     {networkInteractions.map((interaction) => (
                                         <div key={interaction.id} className="rounded border border-gray-200 bg-white p-3">
                                             <div className="flex items-center justify-between gap-3">
-                                                <div className="text-sm font-medium text-gray-900">{interaction.type}</div>
+                                                <div className="text-sm font-medium text-gray-900">{interaction.type} <OriginNetwork record={interaction} /></div>
                                                 <div className="text-xs text-gray-500">{new Date(interaction.date).toLocaleString()}</div>
                                             </div>
                                             <div className="mt-2 text-sm text-gray-600">{interaction.notes}</div>
@@ -994,11 +1002,14 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
                             {availableEsoOrgs.map((org) => {
                                 const isSelected = selectedSupportOrgId === org.id;
                                 const isRecommended = myOrg.managed_by_ids?.includes(org.id);
+                                const via = introductionNetwork(org);
+                                const inNetworks = myNetworks.filter((network) => org.ecosystem_ids.includes(network.id));
                                 return (
                                     <button
                                         key={org.id}
                                         type="button"
-                                        onClick={() => setSelectedSupportOrgId(org.id)}
+                                        aria-disabled={!via}
+                                        onClick={() => { if (via) setSelectedSupportOrgId(org.id); }}
                                         className={`w-full rounded-lg border p-3 text-left transition-colors ${
                                             isSelected ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 bg-white hover:bg-gray-50'
                                         }`}
@@ -1007,6 +1018,16 @@ export const MyVenturesView = ({ person, organizations, people, interactions, re
                                             <div>
                                                 <div className="font-medium text-gray-900">{org.name}</div>
                                                 <div className="mt-1 text-sm text-gray-600 line-clamp-2">{org.description}</div>
+                                                {myNetworks.length > 1 && (
+                                                    <div className="mt-1 text-xs text-gray-500">In {inNetworks.map((network) => network.name).join(' and ')}</div>
+                                                )}
+                                                {!via && (
+                                                    <div className="mt-1 text-xs text-amber-800">
+                                                        {inNetworks.some((network) => eligible(org, network.id))
+                                                            ? `Your venture is not listed in ${inNetworks.map((network) => network.name).join(' or ')} yet. Ask the network administrator to add it.`
+                                                            : 'Listed only. Cannot receive introductions through Nexus.'}
+                                                    </div>
+                                                )}
                                             </div>
                                             {isRecommended && <Badge color="green">Recommended</Badge>}
                                         </div>

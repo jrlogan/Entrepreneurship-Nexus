@@ -3,6 +3,8 @@ import { PartnerTrust, eligible } from '../referrals/PartnerTrust';
 import React, { useState, useEffect } from 'react';
 import { Organization, Person, Interaction, Referral, Service, Ecosystem } from '../../domain/types';
 import { useEcosystems, useRepos, useViewer } from '../../data/AppDataContext';
+import { networkForIntroduction } from '../../domain/ecosystems/acrossNetworks';
+import { OriginNetwork } from '../../shared/ui/OriginNetwork';
 import { findEcosystem } from '../../domain/ecosystems/lookup';
 import { Card, Badge, CompanyLogo, InfoBanner, Modal, FORM_TEXTAREA_CLASS, FORM_INPUT_CLASS, FORM_LABEL_CLASS, FORM_SELECT_CLASS } from '../../shared/ui/Components';
 import { viewerHasCapability } from '../../domain/access/policy';
@@ -122,8 +124,14 @@ export const OrganizationDetailView = ({
     const ecosystem = currentEcosystem || findEcosystem(ecosystems, viewer.ecosystemId);
     const featureFlags = ecosystem?.settings?.feature_flags || {};
     const canAccessInteractions = featureFlags.interactions !== false;
-    const canRequestSupport = isEntrepreneurViewer && eligible(org) && !isOwnOrganization;
     const actingOrganization = organizations.find((candidate) => candidate.id === viewer.orgId) || null;
+    // A founder may share a network with this organization other than the current one.
+    const introductionNetworkId = actingOrganization
+        ? networkForIntroduction(
+            (org._signed_in || [viewer.ecosystemId]).map((id) => ({ id, name: id })),
+            actingOrganization, (id) => eligible(org, id), viewer.ecosystemId)?.id
+        : undefined;
+    const canRequestSupport = isEntrepreneurViewer && eligible(org) && !isOwnOrganization && (!actingOrganization || !!introductionNetworkId);
 
     React.useEffect(() => {
         // Tabs from the fuller prototype (metrics, initiatives) no longer exist.
@@ -462,7 +470,7 @@ export const OrganizationDetailView = ({
     };
 
     const handleRequestSupport = async () => {
-        if (!actingOrganization || !supportRequestNotes.trim()) {
+        if (!actingOrganization || !introductionNetworkId || !supportRequestNotes.trim()) {
             return;
         }
 
@@ -470,7 +478,7 @@ export const OrganizationDetailView = ({
         try {
             await repos.referrals.add({
                 id: `ref_support_${Date.now()}`,
-                ecosystem_id: viewer.ecosystemId,
+                ecosystem_id: introductionNetworkId,
                 referring_org_id: actingOrganization.id,
                 receiving_org_id: org.id,
                 subject_person_id: viewer.personId,
@@ -1018,7 +1026,7 @@ export const OrganizationDetailView = ({
                                               <div className="text-sm text-gray-600">
                                                   {ENUMS.ServiceParticipationType?.find(o => o.id === service.participation_type)?.label ?? service.participation_type?.replace(/_/g, ' ') ?? 'program'} with {provider?.name || 'Partner organization'}
                                               </div>
-                                              <div className="mt-1 text-xs text-gray-500">{formatParticipationWindow(service)}</div>
+                                              <div className="mt-1 text-xs text-gray-500">{formatParticipationWindow(service)} <OriginNetwork record={service} /></div>
                                           </div>
                                           <Badge color={getParticipationStatusColor(service)}>
                                               {getParticipationStatusLabel(service)}
@@ -1049,13 +1057,14 @@ export const OrganizationDetailView = ({
                                        <div className="text-sm font-medium text-gray-800">
                                            {author?.name || 'A partner organization'} logged a {int.type}
                                        </div>
-                                       <div className="text-xs text-gray-500">{int.date} · notes stay with the recording organization</div>
+                                       <div className="text-xs text-gray-500">{int.date} · notes stay with the recording organization <OriginNetwork record={int} /></div>
                                    </div>
                                );
                            }
                            return (
                                <Card key={int.id} title={`${int.type} - ${int.date}`}>
                                    <p className="text-sm">{int.notes}</p>
+                                   <OriginNetwork record={int} />
                                </Card>
                            );
                        })}

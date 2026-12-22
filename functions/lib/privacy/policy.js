@@ -23,7 +23,10 @@
  *       already work with them; name and venture only) — ON by default at
  *       consent time, so the network builds a list of people to connect;
  *     - another organization seeing the DETAILS of a first organization's
- *       records (program names, referral outcomes) — OFF by default.
+ *       records (program names, referral outcomes) — OFF by default;
+ *     - connecting this network with their others, so the fact of work
+ *       logged in one also shows in the other — OFF by default, and it
+ *       takes effect only between networks where they turned it on in both.
  *
  *   NEVER SHARED — stays with the organization that wrote it:
  *     - notes (interaction notes, referral intro/response notes);
@@ -34,7 +37,7 @@
  * tested and imported by the frontend.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.worksWithSubject = exports.buildNetworkView = exports.computeWorksWith = exports.isSupportOrganization = exports.isOperatorRole = exports.isStaffRole = void 0;
+exports.worksWithSubject = exports.buildNetworkView = exports.computeWorksWith = exports.ventureOrgIdsFor = exports.isSupportOrganization = exports.isOperatorRole = exports.isStaffRole = void 0;
 // ---------------------------------------------------------------------------
 // Roles
 // ---------------------------------------------------------------------------
@@ -67,6 +70,7 @@ const ventureOrgIdsFor = (person, orgsById) => {
         return !org || !(0, exports.isSupportOrganization)(org);
     });
 };
+exports.ventureOrgIdsFor = ventureOrgIdsFor;
 /**
  * The subjects (people and ventures) an organization works with.
  *
@@ -134,7 +138,7 @@ const computeWorksWith = (orgId, data, options = {}) => {
     }
     // Founders <-> their ventures.
     for (const person of data.people) {
-        const ventures = ventureOrgIdsFor(person, orgsById).filter((id) => id !== orgId);
+        const ventures = (0, exports.ventureOrgIdsFor)(person, orgsById).filter((id) => id !== orgId);
         const knowsPerson = keys.has(personKey(person.id));
         const knowsVenture = ventures.some((id) => keys.has(orgKey(id)));
         if (knowsVenture)
@@ -151,7 +155,7 @@ const subjectKeysForEntrepreneur = (personId, data) => {
     const person = data.people.find((p) => p.id === personId);
     const keys = new Set([personKey(personId)]);
     if (person)
-        ventureOrgIdsFor(person, orgsById).forEach((id) => keys.add(orgKey(id)));
+        (0, exports.ventureOrgIdsFor)(person, orgsById).forEach((id) => keys.add(orgKey(id)));
     return keys;
 };
 const interactionSubjects = (i) => [orgKey(i.organization_id), ...(i.subject_person_id ? [personKey(i.subject_person_id)] : [])];
@@ -179,6 +183,50 @@ const hasDetailConsent = (subjectKeys, viewerOrgId, ecosystemId, data, expand) =
         && g.viewer_id === viewerOrgId
         && (!g.ecosystem_id || g.ecosystem_id === ecosystemId)
         && (covered.has(personKey(g.resource_id)) || covered.has(orgKey(g.resource_id))));
+};
+// ---------------------------------------------------------------------------
+// Between networks
+// ---------------------------------------------------------------------------
+/**
+ * The records from other networks that may show in `ecosystemId`.
+ *
+ *   own    — written by the viewer's organization, about someone who is also
+ *            in this network. Nothing is disclosed: they are its own records.
+ *   shared — the founder connected both networks, has left neither, and the
+ *            organization that wrote the record has signed in both. These
+ *            follow the same rules as this network's records, except that a
+ *            partner never gets more than the fact.
+ *
+ * Referrals do not cross: one names a second organization, which may not be
+ * in this network at all.
+ */
+const crossNetworkRecords = (viewerOrgId, ecosystemId, data, expand) => {
+    const cross = data.crossNetwork;
+    const known = new Set([...data.people.map((p) => personKey(p.id)), ...data.organizations.map((o) => orgKey(o.id))]);
+    const inList = (lists, network, id) => (lists?.[network] || []).includes(id);
+    const signedHere = (id) => (data.signedOrgIds || []).includes(id);
+    const connected = (subjects, from) => {
+        const named = subjects.filter((key) => key.startsWith('p:'));
+        const founders = subjects.flatMap(expand).filter((key) => key.startsWith('p:')).map((key) => key.slice(2));
+        if (founders.some((id) => inList(cross?.withdrawnPersonIds, from, id) || (data.withdrawnPersonIds || []).includes(id)))
+            return false;
+        const agreed = (id) => inList(cross?.connectedPersonIds, from, id) && inList(cross?.connectedPersonIds, ecosystemId, id);
+        // A record that names a person needs that person's choice, not a co-founder's.
+        return named.length ? named.every((key) => agreed(key.slice(2))) : founders.some(agreed);
+    };
+    const select = (records, authorOf, subjectsOf) => {
+        const candidates = records.filter((r) => !!r.ecosystem_id && r.ecosystem_id !== ecosystemId && subjectsOf(r).some((key) => known.has(key)));
+        return {
+            own: candidates.filter((r) => authorOf(r) === viewerOrgId),
+            shared: candidates.filter((r) => signedHere(authorOf(r))
+                && inList(cross?.signedOrgIds, r.ecosystem_id, authorOf(r))
+                && connected(subjectsOf(r), r.ecosystem_id)),
+        };
+    };
+    return {
+        interactions: select(cross?.interactions || [], (i) => i.author_org_id, interactionSubjects),
+        participations: select(cross?.participations || [], (p) => p.provider_org_id, participationSubjects),
+    };
 };
 // ---------------------------------------------------------------------------
 // Field projection
@@ -232,12 +280,12 @@ const buildNetworkView = (viewer, data) => {
         if (key.startsWith('p:')) {
             const person = peopleById.get(key.slice(2));
             if (person)
-                ventureOrgIdsFor(person, orgsById).forEach((id) => out.push(orgKey(id)));
+                (0, exports.ventureOrgIdsFor)(person, orgsById).forEach((id) => out.push(orgKey(id)));
         }
         else {
             const orgId = key.slice(2);
             data.people.forEach((person) => {
-                if (ventureOrgIdsFor(person, orgsById).includes(orgId))
+                if ((0, exports.ventureOrgIdsFor)(person, orgsById).includes(orgId))
                     out.push(personKey(person.id));
             });
         }
@@ -254,8 +302,18 @@ const buildNetworkView = (viewer, data) => {
     // An organization that has not signed the network's agreements keeps full
     // access to its own records but sees nothing of its partners'.
     const hasSigned = viewer.orgHasSigned !== false;
+    // Founders read each of their networks in full, and operators run one
+    // network at a time, so only partner staff are given records from others.
+    const elsewhere = isStaff && data.crossNetwork
+        ? crossNetworkRecords(viewer.orgId, eco, data, expand)
+        : null;
+    // Work in a network the founder connected counts as working with them here.
     const worksWith = isStaff && hasSigned
-        ? (0, exports.computeWorksWith)(viewer.orgId, data, { referralsOnly: isReferralPartner })
+        ? (0, exports.computeWorksWith)(viewer.orgId, elsewhere ? {
+            ...data,
+            interactions: [...data.interactions, ...elsewhere.interactions.shared],
+            participations: [...data.participations, ...elsewhere.participations.shared],
+        } : data, { referralsOnly: isReferralPartner })
         : new Set();
     // Email is shared only once the organization needs it: a referral it has
     // not yet accepted shows the person, not how to reach them.
@@ -329,6 +387,25 @@ const buildNetworkView = (viewer, data) => {
             continue;
         participations.push({ ...(tier === 'detail' ? detailParticipation(p) : factParticipation(p)), _access: tier });
     }
+    // --- From the founder's other networks ----------------------------------
+    // `ecosystem_id` stays on each record: it is how the app labels where the
+    // record came from.
+    if (elsewhere) {
+        elsewhere.interactions.own.forEach((i) => interactions.push({ ...i, _access: 'full' }));
+        elsewhere.participations.own.forEach((p) => participations.push({ ...p, _access: 'full' }));
+        for (const i of elsewhere.interactions.shared) {
+            if (i.author_org_id === viewer.orgId || (i.visibility || 'network_shared') !== 'network_shared' || i.note_confidential)
+                continue;
+            if (tierForOthersRecord(interactionSubjects(i)))
+                interactions.push({ ...factInteraction(i), _access: 'fact' });
+        }
+        for (const p of elsewhere.participations.shared) {
+            if (p.provider_org_id === viewer.orgId)
+                continue;
+            if (tierForOthersRecord(participationSubjects(p)))
+                participations.push({ ...factParticipation(p), _access: 'fact' });
+        }
+    }
     // --- Referrals ----------------------------------------------------------
     const referrals = [];
     for (const r of data.referrals) {
@@ -376,7 +453,7 @@ const buildNetworkView = (viewer, data) => {
     const listedVentures = new Set();
     data.people.forEach((person) => {
         if (listed.has(person.id))
-            ventureOrgIdsFor(person, orgsById).forEach((id) => listedVentures.add(id));
+            (0, exports.ventureOrgIdsFor)(person, orgsById).forEach((id) => listedVentures.add(id));
     });
     const signedOrgs = data.signedOrgIds ? new Set(data.signedOrgIds) : null;
     const organizations = [];

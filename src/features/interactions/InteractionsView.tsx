@@ -4,6 +4,7 @@ import { Badge, InfoBanner } from '../../shared/ui/Components';
 import { loadEnums } from '../../domain/standards/loadStandards';
 import { EnumSelect } from '../../shared/EnumSelect';
 import { useRepos, useViewer } from '../../data/AppDataContext';
+import { OriginNetwork } from '../../shared/ui/OriginNetwork';
 import { LogInteractionModal } from './LogInteractionModal';
 import { InteractionDetailModal } from './InteractionDetailModal';
 import { Interaction } from '../../domain/types';
@@ -94,6 +95,7 @@ export const InteractionsView = () => {
                                 <div className="flex flex-wrap items-center gap-2">
                                     <Badge color={int.type === 'meeting' ? 'blue' : int.type === 'email' ? 'gray' : 'yellow'}>{int.type}</Badge>
                                     <span className="font-medium text-gray-900">{subjectOrg?.name || 'A venture'}</span>
+                                    <OriginNetwork record={int} />
                                     {isOurs && int.visibility === 'eso_private' && (
                                         <span className="text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded border border-amber-200 font-medium" title="Not shared with partners">
                                             Only visible to your organization

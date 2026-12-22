@@ -458,3 +458,115 @@ describe('directory outreach boundaries', () => {
     assert.equal(find(view.people, 'person_sam')!.email, undefined);
   });
 });
+
+/**
+ * MakeHaven logged a meeting and a program with Grace in the makers network
+ * (OTHER). The viewer is looking at ECO, where IP Factory works with her too.
+ */
+describe('work logged in another network', () => {
+  const OTHER = 'eco_makers';
+  const setup = (change: (data: NetworkData) => void = () => undefined): NetworkData => {
+    const data = baseData();
+    data.interactions = [{
+      id: 'int_ipf', organization_id: 'org_grace_co', author_org_id: 'org_ipf', ecosystem_id: ECO,
+      type: 'call', date: '2026-09-01', visibility: 'network_shared', note_confidential: false, notes: 'IPF note',
+    }];
+    data.participations = [];
+    data.referrals = [];
+    data.people[0].external_refs = [];
+    data.organizations.forEach((o) => { o.external_refs = []; });
+    data.signedOrgIds = ['org_mh', 'org_ipf', 'org_ef'];
+    data.crossNetwork = {
+      interactions: [
+        { id: 'x_shared', organization_id: 'org_grace_co', author_org_id: 'org_mh', ecosystem_id: OTHER, type: 'meeting', date: '2026-09-05', visibility: 'network_shared', note_confidential: false, notes: 'Secret prototype' },
+        { id: 'x_private', organization_id: 'org_grace_co', author_org_id: 'org_mh', ecosystem_id: OTHER, type: 'call', date: '2026-09-06', visibility: 'eso_private', note_confidential: true, notes: 'Private' },
+      ],
+      participations: [
+        { id: 'x_part', provider_org_id: 'org_mh', recipient_person_id: 'person_grace', ecosystem_id: OTHER, name: 'Tool residency', participation_type: 'program', status: 'active', start_date: '2026-06-01' },
+      ],
+      connectedPersonIds: { [ECO]: ['person_grace'], [OTHER]: ['person_grace'] },
+      withdrawnPersonIds: {},
+      signedOrgIds: { [OTHER]: ['org_mh'] },
+    };
+    change(data);
+    return data;
+  };
+  const seenBy = (org: string, person: string, data: NetworkData) => {
+    const view = buildNetworkView(staff(org, person), data);
+    return [...view.interactions, ...view.participations].map((r) => r.id).filter((id) => id.startsWith('x_')).sort();
+  };
+
+  it('a partner who works with the founder here sees the fact, and where it came from', () => {
+    const data = setup();
+    data.detailSharingPersonIds = ['person_grace'];
+    const view = buildNetworkView(staff('org_ipf', 'staff_ipf'), data);
+    const i = find(view.interactions, 'x_shared')!;
+    assert.equal(i._access, 'fact');
+    assert.equal(i.notes, '');
+    assert.equal(i.ecosystem_id, OTHER);
+    // Details stay behind even when this network's details are open.
+    const p = find(view.participations, 'x_part')!;
+    assert.equal(p._access, 'fact');
+    assert.equal(p.name, '');
+    assert.equal(find(view.interactions, 'x_private'), undefined);
+  });
+
+  it('a partner who does not work with the founder sees nothing', () => {
+    assert.deepEqual(seenBy('org_ef', 'staff_ef', setup()), []);
+  });
+
+  const partnerSeesNothing: Array<[string, (data: NetworkData) => void]> = [
+    ['the founder did not connect this network', (d) => { d.crossNetwork!.connectedPersonIds[ECO] = []; }],
+    ['the founder did not connect the other network', (d) => { d.crossNetwork!.connectedPersonIds[OTHER] = []; }],
+    ['the founder left this network', (d) => { d.withdrawnPersonIds = ['person_grace']; }],
+    ['the founder left the other network', (d) => { d.crossNetwork!.withdrawnPersonIds[OTHER] = ['person_grace']; }],
+    ['the author has not signed here', (d) => { d.signedOrgIds = ['org_ipf']; }],
+    ['the author has not signed there', (d) => { d.crossNetwork!.signedOrgIds[OTHER] = []; }],
+  ];
+  for (const [when, change] of partnerSeesNothing) {
+    it(`stays put when ${when}`, () => {
+      assert.deepEqual(seenBy('org_ipf', 'staff_ipf', setup(change)), []);
+    });
+  }
+
+  it('needs the choice of the person a record names, not a co-founder’s', () => {
+    const data = setup((d) => {
+      d.people.push({ id: 'person_co', first_name: 'Co', system_role: 'entrepreneur', organization_id: 'org_grace_co' });
+      d.crossNetwork!.interactions[0].subject_person_id = 'person_co';
+    });
+    assert.ok(!seenBy('org_ipf', 'staff_ipf', data).includes('x_shared'));
+  });
+
+  it('an organization sees its own work in full without anyone’s choice, and learns nothing else from it', () => {
+    const data = setup((d) => { d.crossNetwork!.connectedPersonIds = {}; });
+    const view = buildNetworkView(staff('org_mh', 'staff_mh'), data);
+    assert.equal(find(view.interactions, 'x_shared')!.notes, 'Secret prototype');
+    assert.equal(find(view.interactions, 'x_private')!._access, 'full');
+    assert.equal(find(view.interactions, 'int_ipf'), undefined);
+    assert.equal(find(view.people, 'person_grace'), undefined);
+  });
+
+  it('its own work counts as working with the founder here once she connects the networks, without her email', () => {
+    const view = buildNetworkView(staff('org_mh', 'staff_mh'), setup());
+    assert.equal(find(view.interactions, 'int_ipf')!._access, 'fact');
+    assert.equal(find(view.people, 'person_grace')!._visibility, 'works_with');
+    assert.equal(find(view.people, 'person_grace')!.email, undefined);
+  });
+
+  it('leaves out records about people who are not in this network', () => {
+    const data = setup((d) => {
+      d.crossNetwork!.interactions.push({ id: 'x_stranger', organization_id: 'org_elsewhere', author_org_id: 'org_mh', ecosystem_id: OTHER, visibility: 'network_shared' });
+    });
+    assert.ok(!seenBy('org_mh', 'staff_mh', data).includes('x_stranger'));
+  });
+
+  it('gives operators and founders nothing extra', () => {
+    for (const viewer of [
+      { personId: 'op', orgId: null, role: 'ecosystem_manager', ecosystemId: ECO },
+      { personId: 'person_grace', orgId: 'org_grace_co', role: 'entrepreneur', ecosystemId: ECO },
+    ] as Viewer[]) {
+      const view = buildNetworkView(viewer, setup());
+      assert.deepEqual([...view.interactions, ...view.participations].filter((r) => r.id.startsWith('x_')), []);
+    }
+  });
+});

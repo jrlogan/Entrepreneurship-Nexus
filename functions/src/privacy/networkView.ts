@@ -16,6 +16,9 @@ import * as admin from 'firebase-admin';
 import { onRequest } from 'firebase-functions/v2/https';
 import {
   buildNetworkView,
+  isStaffRole,
+  ventureOrgIdsFor,
+  type CrossNetworkData,
   type NetworkData,
   type Viewer,
   type ViewerRole,
@@ -154,6 +157,95 @@ export const loadNetworkData = async (db: admin.firestore.Firestore, ecosystemId
   };
 };
 
+const chunks = <T>(list: T[], size: number): T[][] =>
+  Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+/**
+ * Candidates from other networks for a staff viewer: their organization's own
+ * records, and records about founders who connected this network with others.
+ * The policy decides which of them show (`crossNetworkRecords`).
+ */
+export const loadCrossNetworkData = async (
+  db: admin.firestore.Firestore,
+  viewer: Viewer,
+  data: NetworkData,
+): Promise<CrossNetworkData | undefined> => {
+  const eco = viewer.ecosystemId;
+  if (!viewer.orgId || !isStaffRole(viewer.role)) return undefined;
+
+  const connectedHere = docs(await db.collection('network_profiles')
+    .where('cross_network_ecosystems', 'array-contains', eco).get());
+  const listOf = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && !!v) : [];
+  const connectedPersonIds: Record<string, string[]> = {};
+  const withdrawnPersonIds: Record<string, string[]> = {};
+  const add = (map: Record<string, string[]>, network: string, id: string) => { (map[network] ??= []).push(id); };
+  connectedHere.forEach((profile) =>
+    listOf(profile.cross_network_ecosystems).forEach((network) => add(connectedPersonIds, network, profile.person_id || profile.id)));
+
+  // Only founders who connected this network with at least one other.
+  const founderIds = new Set(connectedHere
+    .filter((profile) => listOf(profile.cross_network_ecosystems).some((network) => network !== eco))
+    .map((profile) => String(profile.person_id || profile.id)));
+  const founders = data.people.filter((p) => founderIds.has(p.id));
+  const orgsById = new Map(data.organizations.map((o) => [o.id, o]));
+  const ventureIds = [...new Set(founders.flatMap((p) => ventureOrgIdsFor(p, orgsById)))];
+  // Someone else at the same venture may have left one of the networks.
+  const ventures = new Set(ventureIds);
+  const teamIds = data.people
+    .filter((p) => founderIds.has(p.id) || ventureOrgIdsFor(p, orgsById).some((id) => ventures.has(id)))
+    .map((p) => p.id);
+  const personIds = founders.map((p) => p.id);
+
+  const about = (collection: string, field: string, ids: string[]) =>
+    chunks(ids, 30).map((part) => db.collection(collection).where(field, 'in', part).get());
+  const by = (collection: string, field: string) => [db.collection(collection).where(field, '==', viewer.orgId).get()];
+  const load = async (queries: Array<Promise<admin.firestore.QuerySnapshot>>) =>
+    unionById(...(await Promise.all(queries)).map(docs)).filter((r) => r.ecosystem_id && r.ecosystem_id !== eco);
+
+  const [interactions, participations, team] = await Promise.all([
+    load([
+      ...by('interactions', 'author_org_id'),
+      ...about('interactions', 'organization_id', ventureIds),
+      ...about('interactions', 'subject_person_id', personIds),
+    ]),
+    load([
+      ...by('participations', 'provider_org_id'),
+      ...about('participations', 'recipient_org_id', ventureIds),
+      ...about('participations', 'recipient_person_id', personIds),
+    ]),
+    teamIds.length ? db.getAll(...teamIds.map((id) => db.collection('network_profiles').doc(id))) : Promise.resolve([]),
+  ]);
+  team.forEach((doc) => listOf(doc.get('withdrawn_ecosystems')).forEach((network) => add(withdrawnPersonIds, network, doc.id)));
+
+  // Did each author sign in the network its record is filed under? Only
+  // networks a founder connected matter; own records need no signature.
+  const signedHere = new Set(data.signedOrgIds || []);
+  const pairs = new Map<string, [string, string]>();
+  [...interactions.map((i) => [i.ecosystem_id, i.author_org_id]), ...participations.map((p) => [p.ecosystem_id, p.provider_org_id])]
+    .forEach(([network, orgId]) => {
+      if (connectedPersonIds[network] && signedHere.has(orgId)) pairs.set(network + '|' + orgId, [network, orgId]);
+    });
+  const signedOrgIds: Record<string, string[]> = {};
+  await Promise.all([...pairs.values()].map(async ([network, orgId]) => {
+    if ((await getOrgSignatureStatus(db, orgId, network)).signed) add(signedOrgIds, network, orgId);
+  }));
+
+  return {
+    interactions: interactions as unknown as CrossNetworkData['interactions'],
+    participations: participations as unknown as CrossNetworkData['participations'],
+    connectedPersonIds,
+    withdrawnPersonIds,
+    signedOrgIds,
+  };
+};
+
+/** One network's data as `viewer` needs it, with candidates from other networks. */
+export const loadViewData = async (db: admin.firestore.Firestore, viewer: Viewer): Promise<NetworkData> => {
+  const data = await loadNetworkData(db, viewer.ecosystemId);
+  return { ...data, crossNetwork: await loadCrossNetworkData(db, viewer, data) };
+};
+
 export const getNetworkView = onRequest({ invoker: 'public' }, async (req, res) => {
   setCors(res);
   if (req.method === 'OPTIONS') { res.status(204).send(''); return; }
@@ -177,7 +269,7 @@ export const getNetworkView = onRequest({ invoker: 'public' }, async (req, res) 
   const viewer = await resolveViewer(db, uid, ecosystemId, req.body?.acting_org_id || null);
   if (!viewer) { res.status(403).json({ error: 'You are not a member of this network' }); return; }
 
-  const data = await loadNetworkData(db, ecosystemId);
+  const data = await loadViewData(db, viewer);
   const view = buildNetworkView(viewer, data);
   // Contact fields supplied on the formal introduction stay off the
   // shared referral document, including its notes and webhook payloads.

@@ -553,6 +553,9 @@ export const MOCK_CONSENT_POLICIES: ConsentPolicy[] = [
 /** Founders who left a network in the demo session (`personId|ecosystemId`). */
 export const MOCK_WITHDRAWN = new Set<string>();
 
+/** Networks founders connected with their others in the demo session (`personId|ecosystemId`). */
+export const MOCK_CONNECTED_NETWORKS = new Set<string>();
+
 export const MOCK_DIRECTORY_LISTINGS: Array<{ person_id: string; ecosystem_id: string }> = [
     { person_id: 'person_002', ecosystem_id: 'eco_new_haven' }, // Sarah Connor
 ];

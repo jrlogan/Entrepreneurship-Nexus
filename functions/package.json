@@ -8,7 +8,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "node --require tsx/cjs --test src/emailParsing.test.ts src/payloadRedaction.test.ts src/privacy/policy.test.ts src/consent/consent.test.ts src/metrics/networkStats.test.ts src/agreements/orgSignatures.test.ts src/apiKeys/environment.test.ts src/partnerOrgFields.test.ts src/postmark.test.ts src/networks.test.ts src/networkChoice.test.ts",
-    "test:emulator": "node --require tsx/cjs --test src/invite.test.ts src/referralEmailAction.test.ts src/inboundFlow.test.ts src/partnerApi.test.ts src/partnerPilot.test.ts src/pilot.integration.test.ts src/coaching.integration.test.ts src/networkChoice.integration.test.ts",
+    "test:emulator": "node --require tsx/cjs --test src/invite.test.ts src/referralEmailAction.test.ts src/inboundFlow.test.ts src/partnerApi.test.ts src/partnerPilot.test.ts src/pilot.integration.test.ts src/coaching.integration.test.ts src/networkChoice.integration.test.ts src/privacy/crossNetwork.integration.test.ts",
     "test:integration": "node --require tsx/cjs --test src/inboundFlow.test.ts",
     "test:partner": "node --require tsx/cjs --test src/partnerApi.test.ts src/partnerPilot.test.ts"
   },

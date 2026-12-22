@@ -13,6 +13,7 @@ import type { PersonOrganizationAffiliation } from '../../domain/people/types';
 import { ENUMS } from '../../domain/standards/enums';
 import { uploadImageFile } from '../../services/storageUploads';
 import { callHttpFunction } from '../../services/httpFunctionClient';
+import { OriginNetwork } from '../../shared/ui/OriginNetwork';
 import { findEcosystem } from '../../domain/ecosystems/lookup';
 import { LinkedAccountsSection } from '../sso/LinkedAccountsSection';
 
@@ -584,6 +585,7 @@ export const PersonDetailView = ({
                 )}
                 <div className="mt-3 flex items-center justify-between text-xs text-gray-500">
                   <span>Org: {organizations.find((organization) => organization.id === interaction.organization_id)?.name}</span>
+                  <OriginNetwork record={interaction} />
                   {interaction.recorded_by && <span>By: {interaction.recorded_by}</span>}
                 </div>
               </Card>
@@ -865,7 +867,7 @@ export const PersonDetailView = ({
                         <div className="text-sm text-gray-600">
                           {ENUMS.ServiceParticipationType?.find(o => o.id === service.participation_type)?.label ?? service.participation_type?.replace(/_/g, ' ') ?? 'program'} with {provider?.name || 'Partner organization'}
                         </div>
-                        <div className="mt-1 text-xs text-gray-500">{formatParticipationWindow(service)}</div>
+                        <div className="mt-1 text-xs text-gray-500">{formatParticipationWindow(service)} <OriginNetwork record={service} /></div>
                       </div>
                       <Badge color={getParticipationStatusColor(service)}>
                         {getParticipationStatusLabel(service)}

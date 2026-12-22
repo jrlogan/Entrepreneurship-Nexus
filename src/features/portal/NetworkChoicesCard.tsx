@@ -8,9 +8,9 @@ import { AGREEMENT_VERSIONS, computeTextHash, getContent } from '../../../functi
 import { FOUNDER_AGREEMENTS } from '../../../functions/src/consent/terms';
 
 /**
- * The founder's two network choices, per network — the same two offered on
- * the consent page and in partners' signup forms (directory on by default,
- * details off). Whatever they choose, notes are never shared and
+ * The founder's network choices, per network: the two offered on the consent
+ * page and in partners' signup forms (directory on by default, details off)
+ * and, for founders in several networks, connecting them (off). Whatever they choose, notes are never shared and
  * organizations that do not work with them see nothing beyond the listing.
  */
 export const NetworkChoicesCard = ({
@@ -27,6 +27,8 @@ export const NetworkChoicesCard = ({
   const viewer = useViewer();
   const [ecosystemId, setEcosystemId] = useState(viewer.ecosystemId);
   const [choices, setChoices] = useState<NetworkChoices | null>(null);
+  /** Their other networks that are connected too; a connection needs both ends. */
+  const [connectedElsewhere, setConnectedElsewhere] = useState<string[]>([]);
   const [busy, setBusy] = useState<keyof NetworkChoices | null>(null);
   const [error, setError] = useState('');
   const networkName = networks.find((n) => n.id === ecosystemId)?.name || 'this network';
@@ -74,9 +76,21 @@ export const NetworkChoicesCard = ({
     setChoices(null);
     repos.networkProfiles.getChoices(viewer.personId, ecosystemId)
       .then((next) => { if (!cancelled) setChoices(next); })
-      .catch(() => { if (!cancelled) setChoices({ directoryListed: false, sharesDetails: false, withdrawn: false }); });
+      .catch(() => { if (!cancelled) setChoices({ directoryListed: false, sharesDetails: false, connectsNetworks: false, withdrawn: false }); });
     return () => { cancelled = true; };
   }, [repos, viewer.personId, ecosystemId]);
+
+  const otherIds = networks.filter((n) => n.id !== ecosystemId).map((n) => n.id).join('|');
+  useEffect(() => {
+    let cancelled = false;
+    setConnectedElsewhere([]);
+    Promise.all((otherIds ? otherIds.split('|') : []).map(async (id) =>
+      (await repos.networkProfiles.getChoices(viewer.personId, id)).connectsNetworks ? [id] : []))
+      .then((lists) => { if (!cancelled) setConnectedElsewhere(lists.flat()); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [repos, viewer.personId, otherIds]);
+  const connectedNames = networks.filter((n) => connectedElsewhere.includes(n.id)).map((n) => n.name).join(' and ');
 
   const set = async (choice: keyof NetworkChoices, on: boolean) => {
     setBusy(choice);
@@ -129,7 +143,7 @@ export const NetworkChoicesCard = ({
         )}
         <p className="text-sm text-gray-600">
           Organizations you work with in {networkName} see your name and that other partners are helping you; they get your
-          email only once they accept a referral for you. These two choices are yours. Notes staff write are never shared.
+          email only once they accept a referral for you. These choices are yours. Notes staff write are never shared.
         </p>
         <ChoiceRow
           title="List me in the network directory"
@@ -145,6 +159,18 @@ export const NetworkChoicesCard = ({
           disabled={!choices || busy !== null || !!choices?.withdrawn}
           onChange={(on) => void set('sharesDetails', on)}
         />
+        {networks.length > 1 && (
+          <ChoiceRow
+            title="Connect this network with my other networks"
+            description={`When an organization logs a meeting or program with you in one connected network, organizations you work with in the others can see that it happened: who, what kind, when, and which network. Notes and program names stay behind. ${
+              !choices?.connectsNetworks ? 'It takes effect between networks where you turn this on in both.'
+                : connectedNames ? `Connected with ${connectedNames}.`
+                  : 'Turn this on in another of your networks too for it to take effect.'}`}
+            checked={!!choices?.connectsNetworks}
+            disabled={!choices || busy !== null || !!choices?.withdrawn}
+            onChange={(on) => void set('connectsNetworks', on)}
+          />
+        )}
         {error && <p className="text-sm text-red-700">{error}</p>}
 
         <div className={`rounded border p-3 ${choices?.withdrawn ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-gray-50'}`}>

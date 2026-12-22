@@ -1,4 +1,4 @@
-import { MOCK_DIRECTORY_LISTINGS, MOCK_WITHDRAWN } from '../mockData';
+import { MOCK_CONNECTED_NETWORKS, MOCK_DIRECTORY_LISTINGS, MOCK_WITHDRAWN } from '../mockData';
 import { getDocument, setDocument } from '../../services/firestoreClient';
 
 /**
@@ -12,6 +12,11 @@ import { getDocument, setDocument } from '../../services/firestoreClient';
 export interface NetworkChoices {
   directoryListed: boolean;
   sharesDetails: boolean;
+  /**
+   * Work logged about them in this network also shows, as a fact, in their
+   * other networks where they turned this on too. Off until they choose it.
+   */
+  connectsNetworks: boolean;
   /** Left this network: nothing about them crosses between organizations. */
   withdrawn: boolean;
 }
@@ -24,7 +29,14 @@ export interface NetworkProfilesRepo {
 const FIELDS: Record<keyof NetworkChoices, string> = {
   directoryListed: 'directory_listed_ecosystems',
   sharesDetails: 'detail_sharing_ecosystems',
+  connectsNetworks: 'cross_network_ecosystems',
   withdrawn: 'withdrawn_ecosystems',
+};
+
+const LABELS: Record<Exclude<keyof NetworkChoices, 'withdrawn'>, string> = {
+  directoryListed: 'Directory listing',
+  sharesDetails: 'Detail sharing with partners they work with',
+  connectsNetworks: 'Connecting this network with their others',
 };
 
 const toggle = (list: unknown, value: string, on: boolean): string[] => {
@@ -36,7 +48,7 @@ export class FirebaseNetworkProfilesRepo implements NetworkProfilesRepo {
   async getChoices(personId: string, ecosystemId: string): Promise<NetworkChoices> {
     const profile = await getDocument<Record<string, unknown>>('network_profiles', personId);
     const has = (field: string) => Array.isArray(profile?.[field]) && (profile![field] as string[]).includes(ecosystemId);
-    return { directoryListed: has(FIELDS.directoryListed), sharesDetails: has(FIELDS.sharesDetails), withdrawn: has(FIELDS.withdrawn) };
+    return { directoryListed: has(FIELDS.directoryListed), sharesDetails: has(FIELDS.sharesDetails), connectsNetworks: has(FIELDS.connectsNetworks), withdrawn: has(FIELDS.withdrawn) };
   }
 
   async setChoice(personId: string, ecosystemId: string, choice: keyof NetworkChoices, on: boolean): Promise<void> {
@@ -53,6 +65,7 @@ export class FirebaseNetworkProfilesRepo implements NetworkProfilesRepo {
     if (choice === 'withdrawn' && on) {
       patch[FIELDS.directoryListed] = toggle(profile?.[FIELDS.directoryListed], ecosystemId, false);
       patch[FIELDS.sharesDetails] = toggle(profile?.[FIELDS.sharesDetails], ecosystemId, false);
+      patch[FIELDS.connectsNetworks] = toggle(profile?.[FIELDS.connectsNetworks], ecosystemId, false);
     }
     await setDocument('network_profiles', personId, patch, true);
     // Audit trail the founder and operators can review. Best effort: the
@@ -63,7 +76,9 @@ export class FirebaseNetworkProfilesRepo implements NetworkProfilesRepo {
       action: on ? 'granted' : 'revoked',
       resource_id: personId,
       viewer_id: ecosystemId,
-      reason: `${choice === 'directoryListed' ? 'Directory listing' : choice === 'sharesDetails' ? 'Detail sharing with partners they work with' : 'Left the network'} ${choice === 'withdrawn' ? (on ? '' : '(rejoined)') : `turned ${on ? 'on' : 'off'}`} from privacy settings.`.replace('  ', ' '),
+      reason: choice === 'withdrawn'
+        ? `${on ? 'Left' : 'Rejoined'} the network from privacy settings.`
+        : `${LABELS[choice]} turned ${on ? 'on' : 'off'} from privacy settings.`,
     }).catch(() => undefined);
   }
 }
@@ -76,6 +91,7 @@ export class LocalNetworkProfilesRepo implements NetworkProfilesRepo {
     return {
       directoryListed: MOCK_DIRECTORY_LISTINGS.some((l) => l.person_id === personId && l.ecosystem_id === ecosystemId),
       sharesDetails: this.sharing.has(`${personId}|${ecosystemId}`),
+      connectsNetworks: MOCK_CONNECTED_NETWORKS.has(`${personId}|${ecosystemId}`),
       withdrawn: MOCK_WITHDRAWN.has(`${personId}|${ecosystemId}`),
     };
   }
@@ -90,6 +106,7 @@ export class LocalNetworkProfilesRepo implements NetworkProfilesRepo {
       if (on) {
         MOCK_WITHDRAWN.add(key);
         this.sharing.delete(key);
+        MOCK_CONNECTED_NETWORKS.delete(key);
         const index = MOCK_DIRECTORY_LISTINGS.findIndex((l) => l.person_id === personId && l.ecosystem_id === ecosystemId);
         if (index >= 0) MOCK_DIRECTORY_LISTINGS.splice(index, 1);
       } else {
@@ -97,7 +114,8 @@ export class LocalNetworkProfilesRepo implements NetworkProfilesRepo {
       }
     } else {
       const key = `${personId}|${ecosystemId}`;
-      if (on) this.sharing.add(key); else this.sharing.delete(key);
+      const chosen = choice === 'connectsNetworks' ? MOCK_CONNECTED_NETWORKS : this.sharing;
+      if (on) chosen.add(key); else chosen.delete(key);
     }
   }
 }
