@@ -23,7 +23,7 @@ export const secretsMatch = (provided: string, expected: string): boolean => {
 import * as admin from 'firebase-admin';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
-import { getOrgSignatureStatus } from './agreements/orgSignatures';
+import { getOrgSignatureStatus, sandboxSignatures } from './agreements/orgSignatures';
 import { apiKeyPrefixFor, environmentForProject } from './apiKeys/environment';
 import { fetchPublicUrl, readTextCapped } from './urlGuard';
 import { reserveMail, optionalTypes, singleAddress } from './outreach';
@@ -4546,6 +4546,15 @@ export const provisionDemoAgency = onRequest({ invoker: 'public' }, async (req, 
     created_at: now,
     updated_at: now,
   });
+
+  // The partner API refuses any organization that has not signed. A demo
+  // organization has no admin to sign for it, so record stand-in signatures;
+  // without them the key returned below would be refused on every call.
+  const signatures = db.batch();
+  for (const { id, ...signature } of await sandboxSignatures(orgId, 'eco_connecticut', now)) {
+    signatures.set(db.collection('org_agreement_acceptances').doc(id), signature);
+  }
+  await signatures.commit();
 
   const keyId = `key_${Date.now()}_${randomBytes(4).toString('hex')}`;
   await db.collection('organizations').doc(orgId).collection('api_keys').doc(keyId).set({
