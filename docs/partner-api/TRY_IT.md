@@ -53,6 +53,17 @@ your `X-Nexus-API-Key` in everything below. (Self-provisioning exists only on
 this sandbox; on a real network, keys are issued by each organization's own
 admin — there is no self-service path to a production key.)
 
+A sandbox organization is treated as having signed the network agreements, so
+its key works immediately. (On a real network an admin signs first.)
+
+**Check everything in one command.** From a clone of this repository, with
+Node 22 and no install step, this creates a sandbox organization and runs the
+twelve checks in [AI_AGENT_ACCEPTANCE_TEST.md](AI_AGENT_ACCEPTANCE_TEST.md):
+
+```bash
+NEXUS_INVITE_CODE=ASK_JR_FOR_THIS node scripts/check-partner-connection.mjs --full --name "Your Org Name"
+```
+
 ## Fastest path: curl
 
 Create an entrepreneur (as your org, from "your system"). Paste the whole

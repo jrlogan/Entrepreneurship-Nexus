@@ -3980,6 +3980,14 @@ exports.provisionDemoAgency = (0, https_1.onRequest)({ invoker: 'public' }, asyn
         created_at: now,
         updated_at: now,
     });
+    // The partner API refuses any organization that has not signed. A demo
+    // organization has no admin to sign for it, so record stand-in signatures;
+    // without them the key returned below would be refused on every call.
+    const signatures = db.batch();
+    for (const { id, ...signature } of await (0, orgSignatures_1.sandboxSignatures)(orgId, 'eco_connecticut', now)) {
+        signatures.set(db.collection('org_agreement_acceptances').doc(id), signature);
+    }
+    await signatures.commit();
     const keyId = `key_${Date.now()}_${(0, crypto_1.randomBytes)(4).toString('hex')}`;
     await db.collection('organizations').doc(orgId).collection('api_keys').doc(keyId).set({
         id: keyId,

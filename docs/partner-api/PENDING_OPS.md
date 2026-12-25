@@ -5,6 +5,21 @@ Configuration steps owed after the `makehaven-venture-linking` change
 deployed. Nothing here is done by the code. Remove each item when it is done
 and verified.
 
+## 0. Is MakeHaven connected?
+
+This only reads, so it is safe against production. It reports whether the key
+works, whether MakeHaven has signed in every network it belongs to (one
+unsigned network blocks the key everywhere), whether MakeHaven sign-in is
+registered, and whether `ref_sources` matches the ids the bridge pushes:
+
+```bash
+NEXUS_API_KEY=... node scripts/check-partner-connection.mjs --org <MakeHaven org id> --network <network id>
+```
+
+A production key (`sk_live_`) checks production; any other key checks the
+sandbox. It proves the Nexus side only: a member signing in and a push from
+the bridge still have to be tried from MakeHaven's site.
+
 ## 1. Order of operations
 
 1. **Deploy the functions** (this change). Safe on its own: the new request

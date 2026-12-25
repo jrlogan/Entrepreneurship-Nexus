@@ -1126,3 +1126,21 @@ const pushVenture = (apiKey, orgId, civiOrgId, extra = {}) => call('POST', 'part
         assert.equal((await read(token)).status, 403);
     });
 });
+(0, node_test_1.describe)('sandbox self-provisioning', () => {
+    (0, node_test_1.it)('returns a key the partner API accepts straight away', async () => {
+        const made = (await call('POST', 'provisionDemoAgency', { name: 'Sandbox Signup' })).body;
+        const orgId = made.organization.id;
+        const pushed = await call('POST', 'partnerUpsertPerson', {
+            external_ref: { source: 'sandbox_crm', id: 'T1' },
+            ecosystem_id: made.ecosystem_id,
+            eso_org_id: orgId,
+            first_name: 'Ada',
+            last_name: 'Founder',
+            email: `ada.${orgId}@example.com`,
+        }, made.api_key);
+        assert.equal(pushed.status, 201, JSON.stringify(pushed.body));
+        const signed = await db.collection('org_agreement_acceptances').where('org_id', '==', orgId).get();
+        assert.equal(signed.size, content_1.ORG_REQUIRED_AGREEMENTS.length);
+        assert.ok(signed.docs.every((d) => d.get('signed_by_role') === 'sandbox'));
+    });
+});
